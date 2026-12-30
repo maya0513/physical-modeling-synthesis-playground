@@ -21,6 +21,7 @@ Adrien (1991) のモーダル合成。パラメータは自前で較正した近
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from numba import njit
@@ -80,15 +81,15 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
           exc_mix=0.4, breath_pp=0.2, breath_ff=0.5, noise_gain=0.014, saturation=0.4, delay_scale=1.03, delay_offset=-0.9,
           radiation_hz=7500, vibrato_cents=18, gain=0.75, players=6,
           pan=-0.25, row=0),
-    _spec("oboe", "オーボエ", "reed", 58, 91, loop_a=0.55, loop_a_slope=0.12,
-          stiffness=1.2, exc_mix=0.5, reflection=-0.88, dp_scale=0.8,
+    _spec("oboe", "オーボエ", "reed", 58, 91, loop_a=0.45, loop_a_slope=0.12,
+          stiffness=1.2, exc_mix=0.45, reflection=-0.88, dp_scale=0.8,
           breath_pp=0.08, breath_ff=0.2, radiation_hz=5200,
-          formant_hz=1200, formant_db=7, vibrato_cents=12, gain=0.85,
+          formant_hz=1200, formant_db=2.5, vibrato_cents=12, gain=0.85,
           players=2, pan=-0.1, row=0),
     _spec("bassoon", "ファゴット", "reed", 34, 75, loop_a=0.4, loop_a_slope=0.1,
           stiffness=1.0, exc_mix=0.45, reflection=-0.9, dp_scale=0.8,
           breath_pp=0.08, breath_ff=0.2, radiation_hz=3600,
-          formant_hz=500, formant_db=6, vibrato_cents=10, gain=0.85,
+          formant_hz=500, formant_db=3.5, vibrato_cents=10, gain=0.85,
           players=2, pan=0.15, row=1),
     _spec("clarinet", "クラリネット", "reed", 50, 94, loop_a=0.35,
           loop_a_slope=0.1, stiffness=0.7, exc_mix=0.35,
@@ -101,22 +102,22 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
     _spec("soprano_sax", "ソプラノサックス", "reed", 56, 88, loop_a=0.48,
           loop_a_slope=0.25, stiffness=0.55, exc_mix=0.42, reflection=-0.9,
           breath_pp=0.09, breath_ff=0.26, radiation_hz=5600,
-          formant_hz=900, formant_db=4, vibrato_cents=18, gain=0.9,
+          formant_hz=900, formant_db=2.5, vibrato_cents=18, gain=0.9,
           players=1, pan=0.25, row=1),
     _spec("alto_sax", "アルトサックス", "reed", 49, 82, loop_a=0.45,
           loop_a_slope=0.28, stiffness=0.55, exc_mix=0.42, reflection=-0.9,
           breath_pp=0.09, breath_ff=0.26, radiation_hz=5200,
-          formant_hz=800, formant_db=4, vibrato_cents=20, gain=0.9,
+          formant_hz=800, formant_db=2.5, vibrato_cents=20, gain=0.9,
           players=3, pan=0.25, row=1),
     _spec("tenor_sax", "テナーサックス", "reed", 44, 77, loop_a=0.42,
           loop_a_slope=0.25, stiffness=0.55, exc_mix=0.42, reflection=-0.9,
           breath_pp=0.09, breath_ff=0.26, radiation_hz=4600,
-          formant_hz=650, formant_db=4, vibrato_cents=18, gain=0.9,
+          formant_hz=650, formant_db=2.5, vibrato_cents=18, gain=0.9,
           players=2, pan=0.3, row=1),
     _spec("baritone_sax", "バリトンサックス", "reed", 37, 70, loop_a=0.38,
           loop_a_slope=0.22, stiffness=0.5, exc_mix=0.42, reflection=-0.9,
           breath_pp=0.09, breath_ff=0.26, radiation_hz=4000,
-          formant_hz=500, formant_db=4, vibrato_cents=14, gain=0.95,
+          formant_hz=500, formant_db=2.5, vibrato_cents=14, gain=0.95,
           players=1, pan=0.35, row=1),
     _spec("trumpet", "トランペット", "lip", 54, 84, loop_a=0.22,
           loop_a_slope=0.55, exc_mix=0.55, dp_scale=1.1,
@@ -168,10 +169,10 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
 ]}
 
 
-@njit(cache=True)
+@njit(cache=True, fastmath=True)
 def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
                       exc_mix, reflection, dp_scale, noise_gain, saturation, seed):
-    np.random.seed(seed)
+    rng_state = np.int64(seed) | np.int64(1)
     count = delay_curve.shape[0]
     hist = np.zeros(count)
     lowpass = 0.0
@@ -189,7 +190,9 @@ def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
         a = a_curve[n]
         lowpass += a * (delayed - lowpass)
         breath = breath_curve[n]
-        noise = (np.random.rand() * 2.0 - 1.0) * noise_gain
+        # 息の雑音用の軽い乱数（線形合同法）。np.randomは描画の律速になる
+        rng_state = (rng_state * np.int64(1103515245) + np.int64(12345)) & np.int64(0x7FFFFFFF)
+        noise = (rng_state / 1073741824.0 - 1.0) * noise_gain
         if core == 0:  # reed
             dp = breath + noise - dp_scale * lowpass
             opening = 1.0 - stiffness * dp
@@ -218,6 +221,12 @@ def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
     return hist
 
 
+@lru_cache(maxsize=None)
+def _lowpass_sos(cutoff: float, sample_rate: int):
+    return butter(4, cutoff, btype="low", fs=sample_rate, output="sos")
+
+
+@lru_cache(maxsize=None)
 def _peaking_sos(freq: float, gain_db: float, sample_rate: int, q: float = 1.0):
     """RBJのピーキングフィルタ。フォルマント強調用。"""
     amp = 10.0 ** (gain_db / 40.0)
@@ -256,11 +265,10 @@ def render_sustained(spec: InstrumentSpec, freq_curve: np.ndarray,
         spec.exc_mix, spec.reflection, spec.dp_scale, spec.noise_gain,
         spec.saturation, seed)
     # 放射: ベルや音孔からの出方を低域通過で近似する
-    cutoff = min(spec.radiation_hz, sample_rate * 0.45)
+    cutoff = min(spec.radiation_hz * 0.75, sample_rate * 0.45)
     if mute:
         cutoff = min(cutoff, 1400.0)
-    sos = butter(2, cutoff, btype="low", fs=sample_rate, output="sos")
-    signal = sosfilt(sos, signal)
+    signal = sosfilt(_lowpass_sos(round(cutoff, 1), sample_rate), signal)
     if spec.formant_hz and not mute:
         signal = sosfilt(_peaking_sos(spec.formant_hz, spec.formant_db, sample_rate),
                          signal)

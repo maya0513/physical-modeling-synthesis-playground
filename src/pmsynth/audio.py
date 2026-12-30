@@ -71,3 +71,31 @@ def concatenate_with_gaps(signals: list[np.ndarray], sample_rate: int = SAMPLE_R
 
 def midi_to_freq(midi: float) -> float:
     return 440.0 * 2.0 ** ((midi - 69.0) / 12.0)
+
+
+def write_wav_stereo(path: str | Path, signal: np.ndarray,
+                     sample_rate: int = SAMPLE_RATE, peak: float = 0.89) -> Path:
+    """ステレオ16bit PCM WAVを書く。signalは (サンプル数, 2)。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    signal = np.asarray(signal, dtype=np.float64)
+    if signal.ndim != 2 or signal.shape[1] != 2:
+        raise ValueError("stereo signal must have shape (samples, 2)")
+    if not np.all(np.isfinite(signal)):
+        raise ValueError(f"non-finite samples in signal for {path}")
+    current = np.max(np.abs(signal)) if signal.size else 0.0
+    if current > 0:
+        signal = signal * (peak / current)
+    fade = min(int(sample_rate * 0.005), signal.shape[0] // 2)
+    if fade > 0:
+        ramp = 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, fade))
+        signal[:fade] *= ramp[:, None]
+        signal[-fade:] *= ramp[::-1, None]
+    pcm = np.clip(signal, -1.0, 1.0)
+    frames = (pcm * 32767.0).astype("<i2").tobytes()
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(2)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(frames)
+    return path
