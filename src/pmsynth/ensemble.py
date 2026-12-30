@@ -42,7 +42,7 @@ class RoleSetting:
 
 
 ROLES: dict[str, RoleSetting] = {
-    "melody": RoleSetting("旋律", gain=1.22, wet=0.4, timing_sd=0.004,
+    "melody": RoleSetting("旋律", gain=1.12, wet=0.4, timing_sd=0.004,
                           pan_scale=0.35),
     "counter": RoleSetting("対旋律", gain=1.14, wet=0.65, timing_sd=0.005,
                            pan_scale=0.7),

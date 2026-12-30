@@ -131,7 +131,7 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
     _spec("trumpet", "トランペット", "lip", 54, 84, loop_a=0.22,
           loop_a_slope=0.55, exc_mix=0.55, dp_scale=1.1,
           breath_pp=0.18, breath_ff=0.75, radiation_hz=7000,
-          vibrato_cents=10, attack_seconds=0.035, gain=1.0, players=6,
+          vibrato_cents=10, attack_seconds=0.035, gain=0.82, players=6,
           pan=0.1, row=2),
     _spec("horn", "ホルン", "lip", 41, 77, loop_a=0.16, loop_a_slope=0.35,
           exc_mix=0.5, reflection=-0.93, dp_scale=1.1,
