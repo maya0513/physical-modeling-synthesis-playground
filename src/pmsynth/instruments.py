@@ -1,21 +1,23 @@
-"""吹奏楽の楽器の芯。4系統に管の形とベルの違いを載せる。
+"""吹奏楽の楽器の芯。
 
-- reed: リード＋管（クラリネット、サックス、オーボエ、ファゴット）
-- lip: 唇＋管（トランペット、ホルン、トロンボーン、ユーフォニアム、チューバ）
-- jet: ジェット＋管（フルート、ピッコロ）
-- percussion: モーダル合成＋雑音（ティンパニ、鍵盤打楽器、太鼓、シンバル）
+管楽器は、息の流れをリード・唇・空気の噴流が震えに変え、
+管の中を行き来する波がその震えを育て、ベルや音孔から音が出る。
+ここではその流れを、音の高さと息の強さの曲線を受け取る形で描く。
 
-持続音は導波管ループをnumbaで描画する。励振部の非線形関数と
-ループ内低域通過フィルタで自励振動を作る形は waveguide.py と同じで、
-こちらは音高・息圧の曲線をサンプル単位で受け取る合奏用。
-ループ内の飽和（tanh）で振幅が頭打ちになるため、息圧は主に
-明るさと安定範囲を決め、音量は演奏変換層のゲインで与える。
-これは較正で分かった性質で、docs/ensemble.md に記録している。
+楽器ごとの違いは、管がまっすぐか先広がりか、ベルの開き方、
+音孔から音が漏れ始める高さ、よく鳴る高さの集まり（声の個性に
+当たるもの）で付ける。強く吹くほど明るくなること、音域によって
+音色が変わることも入れる。
 
-出典: Smith (1992) "Physical Modeling Using Digital Waveguides"、
-McIntyre, Schumacher & Woodhouse (1983) の非線形励振の枠組み、
-Adrien (1991) のモーダル合成。パラメータは自前で較正した近似値で、
-実楽器の実測ではない。
+出典:
+- McIntyre, Schumacher & Woodhouse (1983) "On the oscillations of
+  musical instruments"（リード・唇・噴流の震え方）
+- Smith (1992) "Physical Modeling Using Digital Waveguides"
+- Fletcher & Rossing (1998) "The Physics of Musical Instruments"
+  （管の形、ベルからの出方、音孔）
+
+数値は文献の傾向をもとに自前で較正した近似で、実機の実測ではない。
+打楽器は percussion.py、ギターは guitar.py にある。
 """
 
 from __future__ import annotations
@@ -188,12 +190,22 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
 
 @njit(cache=True, fastmath=True)
 def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
-                      exc_mix, reflection, dp_scale, noise_gain, saturation, seed):
+                      exc_mix_curve, reflection_curve, steep_curve,
+                      dp_scale, noise_gain, saturation, state_coeff, seed):
+    """管の中を行き来する波と、入口の震えを描く。
+
+    リードや唇には重さがあるため、開き方は一瞬では変わらない。
+    その遅れを state_coeff で表す。強い音では管の中の波の形が
+    少し崩れて高い成分が増える分を steep_curve で表す。
+    """
     rng_state = np.int64(seed) | np.int64(1)
     count = delay_curve.shape[0]
     hist = np.zeros(count)
     lowpass = 0.0
+    lowpass2 = 0.0
     dc = 0.0
+    opening_state = 0.5
+    exc_state = 0.0
     for n in range(count):
         delay = delay_curve[n]
         pos = n - delay
@@ -205,24 +217,29 @@ def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
             if index + 1 < count:
                 delayed += hist[index + 1] * frac
         a = a_curve[n]
+        # 管の壁での損失は、1段ではなく2段でなだらかに効く
         lowpass += a * (delayed - lowpass)
+        lowpass2 += a * (lowpass - lowpass2)
+        bore = 0.72 * lowpass + 0.28 * lowpass2
         breath = breath_curve[n]
-        # 息の雑音用の軽い乱数（線形合同法）。np.randomは描画の律速になる
         rng_state = (rng_state * np.int64(1103515245) + np.int64(12345)) & np.int64(0x7FFFFFFF)
         noise = (rng_state / 1073741824.0 - 1.0) * noise_gain
-        if core == 0:  # reed
-            dp = breath + noise - dp_scale * lowpass
-            opening = 1.0 - stiffness * dp
-            if opening < 0.0:
-                opening = 0.0
-            elif opening > 1.2:
-                opening = 1.2
-            exc = opening * (1.0 if dp >= 0.0 else -1.0) * np.sqrt(abs(dp) + 1e-9)
-        elif core == 1:  # lip
-            dp = breath + noise - dp_scale * lowpass
-            opening = 0.5 + 0.5 * np.tanh(3.0 * dp)
-            exc = opening * np.tanh(2.0 * dp)
-        else:  # jet
+        if core == 0:  # リード
+            dp = breath + noise - dp_scale * bore
+            target = 1.0 - stiffness * dp
+            if target < 0.0:
+                target = 0.0
+            elif target > 1.2:
+                target = 1.2
+            opening_state += state_coeff * (target - opening_state)
+            exc = opening_state * (1.0 if dp >= 0.0 else -1.0) \
+                * np.sqrt(abs(dp) + 1e-9)
+        elif core == 1:  # 唇
+            dp = breath + noise - dp_scale * bore
+            target = 0.5 + 0.5 * np.tanh(3.0 * dp)
+            opening_state += state_coeff * (target - opening_state)
+            exc = opening_state * np.tanh(2.0 * dp)
+        else:  # 空気の噴流
             jet_pos = n - delay * 0.8
             jet_index = int(np.floor(jet_pos))
             jet_frac = jet_pos - jet_index
@@ -231,9 +248,15 @@ def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
                 jet_delayed = hist[jet_index] * (1.0 - jet_frac)
                 if jet_index + 1 < count:
                     jet_delayed += hist[jet_index + 1] * jet_frac
-            exc = np.tanh(2.0 * (breath + noise * 2.0 - 1.2 * jet_delayed))
+            target = np.tanh(2.0 * (breath + noise * 2.0
+                                     - 1.2 * jet_delayed))
+            exc_state += state_coeff * (target - exc_state)
+            exc = exc_state
         dc += 0.001 * (exc - dc)
-        value = reflection * lowpass + exc_mix * (exc - dc)
+        value = reflection_curve[n] * bore \
+            + exc_mix_curve[n] * (exc - dc)
+        # 強い音で波の形が崩れ、高い成分が増える
+        value = value + steep_curve[n] * value * abs(value)
         hist[n] = np.tanh(saturation * value) / np.tanh(saturation)
     return hist
 
@@ -261,45 +284,133 @@ def breath_for_dynamic(spec: InstrumentSpec, dynamic: float) -> float:
     return spec.breath_pp + (spec.breath_ff - spec.breath_pp) * ratio
 
 
+# 楽器ごとの管とベルの性格。
+# cutoff: 音孔から音が漏れ始める高さの目安。これより高い成分は
+#   管の中に戻りにくく、音の芯が少し弱まる。
+# radiation: ベルから音が出るときの明るさの付き方。
+# formants: よく鳴る高さと、へこむ高さ（声の個性に当たるもの）。
+# brightness_slope: 強く吹いたときの明るさの増え方。
+_WIND_CHARACTER = {
+    "piccolo": dict(cutoff=2600, radiation=0.55, brightness_slope=0.110,
+                    formants=[(3200, 2.0), (5200, 1.5)]),
+    "flute": dict(cutoff=2200, radiation=0.42, brightness_slope=0.121,
+                  formants=[(2400, 1.6), (4200, 1.2), (900, -1.0)]),
+    "oboe": dict(cutoff=1500, radiation=0.30, brightness_slope=0.165,
+                 formants=[(1150, 4.0), (2300, 2.6), (3400, -2.0),
+                           (4600, 1.6)]),
+    "bassoon": dict(cutoff=1100, radiation=0.24, brightness_slope=0.154,
+                    formants=[(480, 4.2), (950, 2.4), (1700, -2.4),
+                              (2600, 1.8)]),
+    "clarinet": dict(cutoff=1500, radiation=0.26, brightness_slope=0.187,
+                     formants=[(1500, 2.2), (2800, -1.6), (3600, 1.4)]),
+    "bass_clarinet": dict(cutoff=1200, radiation=0.22, brightness_slope=0.165,
+                          formants=[(900, 2.4), (2100, -1.4), (3000, 1.2)]),
+    "soprano_sax": dict(cutoff=1600, radiation=0.38, brightness_slope=0.231,
+                        formants=[(900, 3.0), (2100, 2.2), (3300, -1.6)]),
+    "alto_sax": dict(cutoff=1400, radiation=0.36, brightness_slope=0.253,
+                     formants=[(780, 3.2), (1850, 2.4), (3000, -1.8),
+                               (4200, 1.4)]),
+    "tenor_sax": dict(cutoff=1250, radiation=0.34, brightness_slope=0.242,
+                      formants=[(650, 3.2), (1550, 2.4), (2600, -1.8)]),
+    "baritone_sax": dict(cutoff=1050, radiation=0.30, brightness_slope=0.220,
+                         formants=[(500, 3.4), (1250, 2.4), (2200, -1.6)]),
+    "trumpet": dict(cutoff=99999, radiation=0.62, brightness_slope=0.341,
+                    formants=[(1200, 2.0), (2600, 2.8), (4200, 1.8)]),
+    "horn": dict(cutoff=99999, radiation=0.30, brightness_slope=0.231,
+                 formants=[(700, 2.6), (1500, -1.8), (2400, 1.2)]),
+    "trombone": dict(cutoff=99999, radiation=0.52, brightness_slope=0.308,
+                     formants=[(900, 2.2), (2100, 2.6), (3600, 1.6)]),
+    "euphonium": dict(cutoff=99999, radiation=0.34, brightness_slope=0.220,
+                      formants=[(650, 2.8), (1400, -1.4), (2300, 1.4)]),
+    "tuba": dict(cutoff=99999, radiation=0.28, brightness_slope=0.198,
+                 formants=[(420, 3.0), (950, 1.8), (1800, -1.2)]),
+}
+
+
 def render_sustained(spec: InstrumentSpec, freq_curve: np.ndarray,
                      breath_curve: np.ndarray, sample_rate: int = SAMPLE_RATE,
                      seed: int = 1, mute: bool = False,
                      noise_scale: float = 1.0,
-                     brightness: float = 0.5) -> np.ndarray:
-    """音高曲線と息圧曲線（サンプル単位）から持続音を描画する。
+                     brightness=0.5) -> np.ndarray:
+    """音の高さと息の強さの曲線から、管楽器の音を描く。
 
-    brightnessは0..1で、強いほど放射フィルタを開いて明るくする。
+    brightnessは強弱に当たる0..1の値か曲線で、強いほど明るくなる。
     noise_scaleは息の雑音の倍率（奏者ごとのばらつき用）。
     """
     freq_curve = np.asarray(freq_curve, dtype=np.float64)
     breath_curve = np.asarray(breath_curve, dtype=np.float64)
-    a_curve = np.clip(spec.loop_a + spec.loop_a_slope * breath_curve, 0.03, 0.85)
-    # ループ内低域通過の位相遅れを補償して調律する。
-    # ジェット駆動は励振側の位相が違うため補償を弱める（較正で決めた係数）。
+    count = freq_curve.size
+    bright = np.broadcast_to(
+        np.asarray(brightness, dtype=np.float64), (count,)).copy()
+    bright = np.clip(bright, 0.0, 1.0)
+    character = _WIND_CHARACTER.get(spec.key, {})
+    slope = character.get("brightness_slope", spec.loop_a_slope)
+    # 音域の位置。低い音域と高い音域で音色が変わる分に使う。
+    median_freq = float(np.median(freq_curve)) if count else 440.0
+    low_freq = midi_to_freq(spec.midi_low)
+    high_freq = midi_to_freq(spec.midi_high)
+    register = np.clip(np.log2(max(median_freq, 1.0) / low_freq)
+                       / max(np.log2(high_freq / low_freq), 0.1), 0.0, 1.0)
+    a_curve = np.clip(
+        spec.loop_a + slope * (bright - 0.35)
+        + 0.05 * (register - 0.5), 0.04, 0.88)
+    # 管の壁での損失の位相遅れを補償して調律する。
     omega = 2.0 * np.pi * freq_curve / sample_rate
     phase_delay = np.arctan2((1 - a_curve) * np.sin(omega),
                              1 - (1 - a_curve) * np.cos(omega)) / omega
     compensation = 0.0 if spec.core == "jet" else 1.0
     delay_curve = sample_rate / (2.0 * freq_curve) - compensation * phase_delay
-    delay_curve = np.maximum(delay_curve * spec.delay_scale + spec.delay_offset, 2.0)
+    delay_curve = delay_curve * spec.delay_scale + spec.delay_offset
+    # 入口の震えの遅れで音程が下がる分を、系統と強弱で補正する
+    if spec.core == "jet":
+        delay_curve = delay_curve * (0.962 + 0.014 * bright)
+    elif spec.core == "lip":
+        delay_curve = delay_curve * (0.994 - 0.010 * (1.0 - bright)
+                                     - 0.006 * register)
+    delay_curve = np.maximum(delay_curve, 2.0)
+    # 音孔から音が漏れる高さを超えると、管の中へ戻る波が弱まる
+    cutoff = character.get("cutoff", 99999)
+    leak = 1.0 / (1.0 + np.exp(-np.log2(np.maximum(freq_curve, 1.0) / cutoff)
+                               * 2.2))
+    reflection_curve = spec.reflection * (1.0 - 0.16 * leak)
+    exc_mix_curve = spec.exc_mix * (0.86 + 0.28 * bright)
+    steep_base = {"lip": 0.09, "reed": 0.035, "jet": 0.015}[spec.core]
+    steep_curve = steep_base * bright ** 2
+    # リード・唇・噴流の重さによる、開き方の遅れ
+    state_hz = {"reed": 1700.0, "lip": 720.0, "jet": 4200.0}[spec.core]
+    if spec.key in ("oboe", "bassoon"):
+        state_hz = 2200.0
+    state_coeff = 1.0 - np.exp(-2.0 * np.pi * state_hz / sample_rate)
     core = {"reed": CORE_REED, "lip": CORE_LIP, "jet": CORE_JET}[spec.core]
     signal = _sustained_kernel(
         delay_curve, a_curve, breath_curve, core, spec.stiffness,
-        spec.exc_mix, spec.reflection, spec.dp_scale,
-        spec.noise_gain * noise_scale, spec.saturation, seed)
-    # 放射: ベルや音孔からの出方を低域通過で近似する。
-    # 強く吹くほどベルが開いて明るくなる分を、遮断周波数で近似する。
-    cutoff = min(spec.radiation_hz * 0.75 * (0.78 + 0.5 * brightness),
-                 sample_rate * 0.45)
+        exc_mix_curve, reflection_curve, steep_curve, spec.dp_scale,
+        spec.noise_gain * noise_scale, spec.saturation, state_coeff, seed)
+    # ベルや音孔から音が出るとき、高い成分ほど外へ出やすい
+    radiation = character.get("radiation", 0.3)
+    derivative = np.gradient(signal) * sample_rate / (2.0 * np.pi * 900.0)
+    signal = signal + radiation * 0.55 * (0.55 + 0.7 * float(np.mean(bright))) \
+        * derivative
+    mean_bright = float(np.mean(bright))
+    cutoff_hz = min(spec.radiation_hz * 0.72 * (0.72 + 0.62 * mean_bright),
+                    sample_rate * 0.45)
     if mute:
-        cutoff = min(cutoff, 1400.0)
-    signal = sosfilt(_lowpass_sos(round(cutoff, 1), sample_rate), signal)
-    if spec.formant_hz and not mute:
-        signal = sosfilt(_peaking_sos(spec.formant_hz, spec.formant_db, sample_rate),
-                         signal)
-    if mute:
+        # ミュートはベルに詰め物をして、高い音を吸い、音量も落とす。
+        # ただし完全に暗くはならず、少し鼻にかかった響きが残る。
+        cutoff_hz = min(cutoff_hz, 1250.0)
+    signal = sosfilt(_lowpass_sos(round(cutoff_hz, 1), sample_rate), signal)
+    if not mute:
+        for formant_hz, gain_db in character.get("formants", []):
+            # よく鳴る高さは音域で少しだけ移り、強く吹くと目立つ
+            shifted = formant_hz * (0.92 + 0.16 * register)
+            signal = sosfilt(
+                _peaking_sos(round(shifted, 1),
+                             gain_db * (0.45 + 0.35 * mean_bright),
+                             sample_rate, q=1.15), signal)
+    else:
+        signal = sosfilt(_peaking_sos(950.0, 3.0, sample_rate, q=1.2), signal)
         signal = signal * 0.55
-    return signal
+    return signal * 0.58
 
 
 def calibrate(spec: InstrumentSpec, midis: list[int],
@@ -318,7 +429,8 @@ def calibrate(spec: InstrumentSpec, midis: list[int],
             freq = midi_to_freq(midi)
             breath = breath_for_dynamic(spec, dynamic) * envelope
             signal = render_sustained(spec, np.full(count, freq), breath,
-                                      sample_rate, seed=7)
+                                      sample_rate, seed=7,
+                                      brightness=dynamic)
             segment = signal[count // 2: int(count * 0.9)]
             measured = peak_frequency(segment, sample_rate)
             rows.append({
