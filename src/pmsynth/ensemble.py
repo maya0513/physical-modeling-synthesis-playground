@@ -42,9 +42,9 @@ class RoleSetting:
 
 
 ROLES: dict[str, RoleSetting] = {
-    "melody": RoleSetting("旋律", gain=1.4, wet=0.4, timing_sd=0.004,
+    "melody": RoleSetting("旋律", gain=1.22, wet=0.4, timing_sd=0.004,
                           pan_scale=0.35),
-    "counter": RoleSetting("対旋律", gain=1.3, wet=0.65, timing_sd=0.005,
+    "counter": RoleSetting("対旋律", gain=1.14, wet=0.65, timing_sd=0.005,
                            pan_scale=0.7),
     "bass": RoleSetting("低音", gain=1.2, wet=0.55, timing_sd=0.003,
                         pan_scale=0.5),
@@ -52,7 +52,7 @@ ROLES: dict[str, RoleSetting] = {
                           pan_scale=0.8),
     "hit": RoleSetting("合いの手", gain=1.25, wet=0.7, timing_sd=0.003,
                        pan_scale=0.9),
-    "harmony": RoleSetting("持続和音", gain=0.7, wet=1.0, timing_sd=0.007,
+    "harmony": RoleSetting("持続和音", gain=0.84, wet=1.0, timing_sd=0.007,
                            pan_scale=1.0),
 }
 

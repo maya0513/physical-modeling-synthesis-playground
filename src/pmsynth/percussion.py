@@ -357,7 +357,7 @@ def render_percussion(spec, midi: int, duration: float,
         signal = sosfilt(butter(2, 2600, btype="low", fs=sample_rate,
                                 output="sos"), signal)
     # 楽器ごとの音量のそろえと、強打ほど音量の差が開く形
-    level = {"timpani": 1.35, "marimba": 1.4, "vibraphone": 1.3,
-             "hi_hat": 2.3, "tambourine": 1.55, "glockenspiel": 0.82,
+    level = {"timpani": 1.35, "marimba": 1.4, "vibraphone": 0.88,
+             "hi_hat": 3.1, "tambourine": 1.55, "glockenspiel": 0.70,
              "snare": 0.85, "bass_drum": 0.85, "triangle": 0.82}.get(kind, 1.0)
     return signal * level * (0.10 + 0.90 * velocity ** 1.25)

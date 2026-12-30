@@ -392,7 +392,7 @@ def render_performed_phrase(spec: InstrumentSpec, notes: list[PerformedNote],
     breath_noise = breath_noise / (np.sqrt(np.mean(breath_noise ** 2)) + 1e-9)
     muted = any(n.annotations.get("mute") for n in notes)
     signal = signal + breath_noise * breath_curve \
-        * (0.055 if spec.core == "jet" else 0.032) * noise_scale \
+        * (0.030 if spec.core == "jet" else 0.015) * noise_scale \
         * (0.35 if muted else 1.0)
     for event_time, event_dynamic in tongue_events:
         start_i = int(event_time * sample_rate)
@@ -405,7 +405,7 @@ def render_performed_phrase(spec: InstrumentSpec, notes: list[PerformedNote],
                                fs=sample_rate, output="sos"), click)
         envelope = np.exp(-np.arange(end_i - start_i)
                           / (0.004 * sample_rate))
-        signal[start_i:end_i] += click * envelope * 0.05 * event_dynamic
+        signal[start_i:end_i] += click * envelope * 0.026 * event_dynamic
     fade = np.minimum(1.0, np.maximum(0.0, (total_duration - t) / 0.05))
     return signal * fade
 
