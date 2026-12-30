@@ -8,7 +8,8 @@ from pmsynth.instruments import (
     render_percussion,
 )
 
-SUSTAINED = [s for s in INSTRUMENTS.values() if s.core != "percussion"]
+SUSTAINED = [s for s in INSTRUMENTS.values()
+             if s.core not in ("percussion", "guitar")]
 PERCUSSION = [s for s in INSTRUMENTS.values() if s.core == "percussion"]
 
 

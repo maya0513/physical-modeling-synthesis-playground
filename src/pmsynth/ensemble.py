@@ -41,9 +41,9 @@ class RoleSetting:
 
 
 ROLES: dict[str, RoleSetting] = {
-    "melody": RoleSetting("旋律", gain=1.55, wet=0.4, timing_sd=0.004,
+    "melody": RoleSetting("旋律", gain=1.4, wet=0.4, timing_sd=0.004,
                           pan_scale=0.35),
-    "counter": RoleSetting("対旋律", gain=1.12, wet=0.65, timing_sd=0.005,
+    "counter": RoleSetting("対旋律", gain=1.3, wet=0.65, timing_sd=0.005,
                            pan_scale=0.7),
     "bass": RoleSetting("低音", gain=1.2, wet=0.55, timing_sd=0.003,
                         pan_scale=0.5),
@@ -51,7 +51,7 @@ ROLES: dict[str, RoleSetting] = {
                           pan_scale=0.8),
     "hit": RoleSetting("合いの手", gain=1.25, wet=0.7, timing_sd=0.003,
                        pan_scale=0.9),
-    "harmony": RoleSetting("持続和音", gain=0.55, wet=1.0, timing_sd=0.007,
+    "harmony": RoleSetting("持続和音", gain=0.7, wet=1.0, timing_sd=0.007,
                            pan_scale=1.0),
 }
 
@@ -96,7 +96,7 @@ class EnsembleOptions:
     detune_sd_cents: float = 4.0
     timing_scale: float = 1.0    # 役割ごとのタイミングばらつきへの倍率
     role_balance: bool = True    # Falseで旧来の均一バランス（比較用）
-    bus_saturation: float = 1.15  # バス飽和の閾値。0で無効
+    bus_saturation: float = 2.5  # バス飽和の閾値。0で無効
     collect_stems: bool = False  # パートごとの乾いた音を集める（測定用）
     tail_seconds: float = 2.5
 

@@ -241,7 +241,7 @@ def render_performed_note(spec: InstrumentSpec, note: PerformedNote,
     signal = render_sustained(
         spec, freq_curve, breath_curve, sample_rate, seed=seed,
         mute=bool(note.annotations.get("mute")),
-        noise_scale=noise_scale * (0.6 + 0.7 * level),
+        noise_scale=min(noise_scale * (0.6 + 0.7 * level), 1.15),
         brightness=level)
 
     # 音量は強弱から。息圧は主に明るさを決めるため、ここで分担する。
