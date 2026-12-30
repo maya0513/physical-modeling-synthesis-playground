@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
 
-from pmsynth.audio import concatenate_with_gaps, write_wav, write_wav_stereo
+from pmsynth.audio import (concatenate_with_gaps, read_wav, write_wav,
+                           write_wav_stereo)
 from pmsynth.ensemble import EnsembleOptions, render_score
 from pmsynth.instruments import (
     INSTRUMENTS,
@@ -110,58 +111,71 @@ def techniques_tour() -> np.ndarray:
 
 
 def guitar_tour() -> np.ndarray:
-    """ギター単体: アコギのストローク、アルペジオ、エレキの
-    カッティング、エレキの単音リード、パームミュートの順。"""
+    """ギター単体: アコースティックのストローク、指弾きのアルペジオ、
+    エレキのカッティング、エレキの単音リード、パームミュートの順。"""
     acoustic = INSTRUMENTS["acoustic_guitar"]
     electric = INSTRUMENTS["electric_guitar"]
     signals = []
-    # アコースティックのストローク（変ホ長調のコード）
-    signals.append(render_guitar_chord(
-        acoustic, [51, 55, 58, 63, 67], 2.8, velocity=0.75, seed=5))
-    # アルペジオ
-    arpeggio = np.zeros(int(2.8 * 44100))
-    for index, midi in enumerate((51, 58, 63, 67, 70, 67, 63, 58)):
-        one = render_guitar(acoustic, midi, 1.6, velocity=0.65,
-                            seed=20 + index)
-        start = int(index * 0.28 * 44100)
+    # アコースティックのストローク。開放弦を含むコードを下・上・下と弾く。
+    strumming = np.zeros(int(3.2 * 44100))
+    for index, (chord, upstroke, velocity) in enumerate((
+            ([40, 47, 52, 56, 59, 64], False, 0.82),
+            ([40, 47, 52, 56, 59, 64], True, 0.62),
+            ([45, 52, 57, 61, 64], False, 0.78),
+            ([43, 47, 50, 55, 59, 67], False, 0.86))):
+        one = render_guitar_chord(
+            acoustic, chord, 2.4, velocity=velocity, seed=5 + index,
+            strum_seconds=0.016, upstroke=upstroke, excitation="pick")
+        start = int(index * 0.62 * 44100)
+        end = min(strumming.size, start + one.size)
+        strumming[start:end] += one[:end - start]
+    signals.append(strumming)
+    # 指弾きのアルペジオ。低音を親指、高音を指で弾く想定。
+    arpeggio = np.zeros(int(3.2 * 44100))
+    for index, midi in enumerate((45, 52, 57, 60, 64, 60, 57, 52,
+                                  43, 50, 55, 59, 62, 59, 55, 50)):
+        one = render_guitar(acoustic, midi, 1.8, velocity=0.62,
+                            seed=20 + index, excitation="finger")
+        start = int(index * 0.19 * 44100)
         end = min(arpeggio.size, start + one.size)
         arpeggio[start:end] += one[:end - start]
     signals.append(arpeggio)
-    # エレキのカッティング（裏拍のコードと表拍のミュート）
-    cutting = np.zeros(int(2.4 * 44100))
-    for eighth in range(8):
-        start = int(eighth * 0.27 * 44100)
-        if eighth % 2 == 0:
-            one = render_guitar(electric, 51, 0.3, velocity=0.6,
-                                seed=40 + eighth, mute=True)
-            end = min(cutting.size, start + one.size)
-            cutting[start:end] += one[:end - start]
+    # エレキのカッティング。押さえた弦の打撃音と、短いコードを交互に。
+    cutting = np.zeros(int(2.8 * 44100))
+    for eighth in range(16):
+        start = int(eighth * 0.16 * 44100)
+        if eighth % 4 == 2:
+            one = render_guitar_chord(
+                electric, [51, 55, 58, 63], 0.34, velocity=0.82,
+                seed=40 + eighth, strum_seconds=0.007, drive=0.55)
         else:
-            one = render_guitar_chord(electric, [58, 63, 67], 0.3,
-                                      velocity=0.8, seed=40 + eighth,
-                                      mute=True)
-            end = min(cutting.size, start + one.size)
-            cutting[start:end] += one[:end - start]
+            one = render_guitar(
+                electric, 51, 0.22, velocity=0.68, seed=40 + eighth,
+                mute=True, drive=0.55)
+        end = min(cutting.size, start + one.size)
+        cutting[start:end] += one[:end - start]
     signals.append(cutting)
-    # エレキの単音リード
-    lead = np.zeros(int(2.8 * 44100))
-    for index, midi in enumerate((75, 79, 77, 75, 72, 74, 75)):
-        one = render_guitar(electric, midi, 0.9, velocity=0.85,
-                            seed=60 + index)
-        start = int(index * 0.36 * 44100)
+    # エレキの単音リード。ネック側のピックアップで、少し歪ませる。
+    lead = np.zeros(int(3.4 * 44100))
+    for index, midi in enumerate((64, 67, 69, 71, 69, 67, 64, 62, 64)):
+        one = render_guitar(
+            electric, midi, 1.1, velocity=0.86, seed=60 + index,
+            pickup="neck", drive=0.95, vibrato_cents=28.0)
+        start = int(index * 0.34 * 44100)
         end = min(lead.size, start + one.size)
         lead[start:end] += one[:end - start]
     signals.append(lead)
     # パームミュートの低音ライン
-    palm = np.zeros(int(2.0 * 44100))
-    for index, midi in enumerate((39, 39, 46, 39, 51, 46, 39, 39)):
-        one = render_guitar(electric, midi, 0.5, velocity=0.8,
-                            seed=80 + index, palm_mute=True)
-        start = int(index * 0.24 * 44100)
+    palm = np.zeros(int(2.4 * 44100))
+    for index, midi in enumerate((40, 40, 47, 40, 52, 47, 40, 43,
+                                  40, 40, 47, 50)):
+        one = render_guitar(electric, midi, 0.55, velocity=0.84,
+                            seed=80 + index, palm_mute=True, drive=0.8)
+        start = int(index * 0.19 * 44100)
         end = min(palm.size, start + one.size)
         palm[start:end] += one[:end - start]
     signals.append(palm)
-    return concatenate_with_gaps(signals, gap_seconds=0.4)
+    return concatenate_with_gaps(signals, gap_seconds=0.45)
 
 
 def balance_figure(path: Path, infos: dict) -> None:
@@ -276,8 +290,15 @@ def main() -> None:
     infos["pops"] = render_file(
         ROOT / "scores/pops-fragment.musicxml",
         examples / "ensemble-pops-fragment.wav")
-    write_wav(examples / "ensemble-guitar.wav", guitar_tour())
+    guitar = guitar_tour()
+    write_wav(examples / "ensemble-guitar.wav", guitar)
     print("ensemble-guitar.wav")
+    before_path = examples / "ensemble-guitar-before.wav"
+    if before_path.exists():
+        before, _sr = read_wav(before_path)
+        write_wav(examples / "ensemble-guitar-ab.wav",
+                  concatenate_with_gaps([before, guitar], gap_seconds=0.8))
+        print("ensemble-guitar-ab.wav")
     balance_figure(ROOT / "docs/figures/ensemble-balance.png", infos)
     write_wav(examples / "ensemble-instruments.wav", instrument_tour())
     print("ensemble-instruments.wav")
