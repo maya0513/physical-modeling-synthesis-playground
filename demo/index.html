@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>物理モデリング音源デモ</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f4;
+    --card: #ffffff;
+    --text: #1c1c1a;
+    --muted: #55554f;
+    --border: #c9c9c2;
+    --accent: #0b5cad;
+    --accent-text: #ffffff;
+    --canvas-bg: #ffffff;
+    --wave: #0b5cad;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171816;
+      --card: #222320;
+      --text: #f0f0ea;
+      --muted: #b8b8ae;
+      --border: #4a4b45;
+      --accent: #7db8ec;
+      --accent-text: #10222f;
+      --canvas-bg: #1b1c1a;
+      --wave: #7db8ec;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    line-height: 1.6;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 8px; }
+  h2 { font-size: 1.15rem; margin: 0 0 6px; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 180px;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .shared {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 28px;
+    align-items: center;
+    margin-top: 12px;
+  }
+  .shared .control { flex: 1 1 260px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+  }
+  .card .desc { color: var(--muted); font-size: 0.92rem; min-height: 3.2em; }
+  .control {
+    display: grid;
+    grid-template-columns: 9.5em 1fr 5.5em;
+    align-items: center;
+    gap: 10px;
+    margin: 8px 0;
+  }
+  .control label { font-size: 0.92rem; }
+  .control output { text-align: right; font-variant-numeric: tabular-nums; font-size: 0.92rem; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  select {
+    width: 100%;
+    padding: 6px;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font: inherit;
+  }
+  button {
+    font: inherit;
+    padding: 8px 20px;
+    border-radius: 6px;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--accent-text);
+    cursor: pointer;
+  }
+  button.secondary { background: transparent; color: var(--text); border-color: var(--border); }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .card button { margin-top: auto; align-self: flex-start; }
+  .controls { margin-bottom: 14px; }
+  #status { min-height: 1.6em; margin-top: 10px; }
+  footer { margin-top: 20px; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>物理モデリング音源デモ</h1>
+  <p class="muted">
+    弦・共振体・管・質量とばねの振る舞いを、サンプル単位の計算でまねて音を作ります。
+    各モデルのスライダーを動かして「再生」を押してください。描画した波形が下に表示されます。
+  </p>
+
+  <section class="panel" aria-label="波形と共通設定">
+    <canvas id="waveform" aria-label="描画した音の波形"></canvas>
+    <div class="shared">
+      <div class="control">
+        <label for="duration">長さ</label>
+        <input id="duration" type="range" min="1" max="6" step="0.5" value="3">
+        <output id="duration-value" for="duration">3.0 秒</output>
+      </div>
+      <div class="control">
+        <label for="volume">音量</label>
+        <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8">
+        <output id="volume-value" for="volume">80 %</output>
+      </div>
+      <button id="stop" class="secondary" type="button">停止</button>
+    </div>
+    <p id="status" role="status">まだ再生していません。</p>
+  </section>
+
+  <div id="models" class="grid"></div>
+
+  <footer class="muted">
+    <p>
+      方式の注記: AudioWorklet は使わず、JavaScript でサンプルごとに計算した波形を
+      OfflineAudioContext で描画し、AudioBufferSourceNode で再生します。
+      描画後にピーク正規化（最大振幅を 0.89 にそろえる。ただし増幅は 6 倍まで）を行い、
+      クリッピングを防ぎます。
+    </p>
+  </footer>
+</main>
+
+<script>
+"use strict";
+
+/* ---------- 共通の小さな道具 ---------- */
+
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// 分数遅延の線形補間読み出し。w は次に書く位置、delay は何サンプル前か。
+function readDelay(buf, w, delay) {
+  const size = buf.length;
+  let pos = w - delay;
+  pos -= Math.floor(pos / size) * size;
+  const i0 = Math.floor(pos) % size;
+  const i1 = (i0 + 1) % size;
+  const frac = pos - Math.floor(pos);
+  return buf[i0] * (1 - frac) + buf[i1] * frac;
+}
+
+/* ---------- 1. Karplus-Strong 撥弦 ---------- */
+// 周期分の遅延線にノイズを入れ、少し鈍らせながら戻すと弦のように減衰する。
+function renderKarplusStrong(p, sampleRate, duration) {
+  const n = Math.round(duration * sampleRate);
+  const out = new Float32Array(n);
+  // 明るさフィルタの平均が加える約 (1-brightness)/2 サンプルの遅れを差し引く。
+  const period = sampleRate / p.freq - (1 - p.brightness) * 0.5;
+  const buf = new Float32Array(Math.ceil(period) + 4);
+
+  // 励振: ピック位置で折れる三角形状の初期変位に、少量のノイズを混ぜる。
+  // 三角形状により、ピック位置に応じた倍音の欠けが自然に生まれる。
+  const burstLen = Math.max(2, Math.round(period));
+  const pickDelay = Math.max(1, Math.round(p.pick * period));
+  const noise = new Float32Array(burstLen);
+  for (let i = 0; i < burstLen; i++) noise[i] = Math.random() * 2 - 1;
+  const burst = new Float32Array(burstLen);
+  let burstPeak = 0;
+  for (let i = 0; i < burstLen; i++) {
+    const u = i / burstLen;
+    const triangle = (u < p.pick ? u / p.pick : (1 - u) / (1 - p.pick)) - 0.5;
+    const pickNoise = noise[i] - noise[(i - pickDelay + burstLen) % burstLen];
+    burst[i] = 0.75 * triangle * 1.6 + 0.25 * pickNoise * 0.5;
+    burstPeak = Math.max(burstPeak, Math.abs(burst[i]));
+  }
+  if (burstPeak > 0) for (let i = 0; i < burstLen; i++) burst[i] *= 0.9 / burstPeak;
+
+  // 1周期ごとの減衰率。減衰時間で約 -60 dB になる値。
+  const gain = Math.pow(10, -3 / (p.freq * p.decay));
+  const dull = (1 - p.brightness) * 0.5; // 隣のサンプルと混ぜる割合
+  let w = 0;
+  for (let i = 0; i < n; i++) {
+    let cur;
+    if (i < burstLen) {
+      cur = burst[i];
+    } else {
+      const d0 = readDelay(buf, w, period);
+      const d1 = readDelay(buf, w, period + 1);
+      cur = gain * ((1 - dull) * d0 + dull * d1);
+    }
+    buf[w] = cur;
+    w = (w + 1) % buf.length;
+    out[i] = cur;
+  }
+  return out;
+}
+
+/* ---------- 2. モーダル合成 ---------- */
+// 物体の固有振動（モード）を表で持ち、減衰する正弦波の重ね合わせで音にする。
+const MODE_TABLES = {
+  // 自由端の棒: 周波数比はほぼ (n+1/2)^2 に比例して非調和になる。
+  bar: {
+    ratios: [1, 2.756, 5.404, 8.933, 13.345, 18.638],
+    gains: [1, 0.6, 0.35, 0.2, 0.12, 0.07],
+  },
+  // 鐘: 基音（プライム）の下にハム（0.5倍）があり、倍音関係が崩れている。
+  bell: {
+    ratios: [0.5, 1, 1.183, 1.506, 2.0, 2.662, 3.011, 4.16, 5.43],
+    gains: [0.7, 1, 0.55, 0.45, 0.6, 0.3, 0.22, 0.15, 0.08],
+  },
+  // 円形膜: ベッセル関数の零点から来る周波数比。
+  membrane: {
+    ratios: [1, 1.594, 2.136, 2.295, 2.653, 2.918, 3.156, 3.5, 3.598, 4.06],
+    gains: [1, 0.7, 0.55, 0.45, 0.4, 0.32, 0.28, 0.22, 0.2, 0.15],
+  },
+};
+
+function renderModal(p, sampleRate, duration) {
+  const n = Math.round(duration * sampleRate);
+  const out = new Float32Array(n);
+  const table = MODE_TABLES[p.kind] || MODE_TABLES.bar;
+  for (let m = 0; m < table.ratios.length; m++) {
+    const ratio = table.ratios[m];
+    const freq = p.freq * ratio;
+    if (freq > sampleRate * 0.45) continue;
+    // 打撃位置がモードの節に近いほど、そのモードは弱く励振される（簡易近似）。
+    const shape = Math.abs(Math.sin(Math.PI * (m + 1) * p.strike));
+    // 硬い打撃ほど高いモードまで励振される。
+    const hardnessRoll = 1 / (1 + Math.pow((ratio - 1) * (1 - p.hardness) * 1.2, 2));
+    const amp = table.gains[m] * (0.12 + 0.88 * shape) * hardnessRoll;
+    // 高いモードほど早く減衰する。
+    const decayTime = p.decay / (1 + 0.35 * Math.max(0, ratio - 1));
+    const decayRate = 6.91 / decayTime; // 減衰時間で約 -60 dB
+    const omega = 2 * Math.PI * freq;
+    for (let i = 0; i < n; i++) {
+      const t = i / sampleRate;
+      out[i] += amp * Math.sin(omega * t) * Math.exp(-decayRate * t);
+    }
+  }
+  return out;
+}
+
+/* ---------- 3. 導波管クラリネット（簡易版） ---------- */
+// 片道分の遅延線が管、開端の反射（符号反転と損失）、リードの非線形が発振を作る。
+function renderClarinet(p, sampleRate, duration) {
+  const n = Math.round(duration * sampleRate);
+  const out = new Float32Array(n);
+  const delay = sampleRate / (2 * p.freq); // 往復で1周期になる片道の遅延
+  const buf = new Float32Array(Math.ceil(delay) + 4);
+  const lp = 0.78 + 0.2 * p.brightness; // 反射の低域通過の弱さ
+  const loss = 0.97; // 管と開端での損失
+  let w = 0;
+  let prevDelayed = 0;
+  let dcX = 0;
+  let dcY = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRate;
+    // 息圧の時間変化: 立ち上がり、ゆらぎ、終わりの減衰。
+    const attack = clamp(t / p.attack, 0, 1);
+    const release = clamp((duration - t) / 0.3, 0, 1);
+    const vibDepth = 0.05 * p.vibrato * clamp((t - 0.25) / 0.3, 0, 1);
+    const breath = p.breath * attack * release *
+      (1 + vibDepth * Math.sin(2 * Math.PI * 5 * t));
+
+    const delayed = readDelay(buf, w, delay);
+    // 開端での反射: 符号が反転し、高域が少し失われる。
+    const reflected = -loss * (lp * delayed + (1 - lp) * prevDelayed);
+    prevDelayed = delayed;
+
+    // リード: 圧力差が大きいほど開きが閉じ、流量は圧力差の平方根に比例する。
+    const delta = breath - reflected;
+    const opening = clamp(1 - p.reed * Math.max(delta, 0), 0, 1);
+    const flow = opening * Math.sign(delta) * Math.sqrt(Math.abs(delta));
+    buf[w] = reflected + 0.7 * flow;
+    w = (w + 1) % buf.length;
+
+    // 直流成分を取り除いて出力する。
+    const y = reflected - dcX + 0.998 * dcY;
+    dcX = reflected;
+    dcY = y;
+    out[i] = y;
+  }
+  return out;
+}
+
+/* ---------- 4. 質量・ばねネットワーク（1次元の鎖） ---------- */
+// 両端を固定した質点の鎖を数値積分する。離散化のため高いモードは非調和になる。
+function renderMassSpring(p, sampleRate, duration) {
+  const n = Math.round(duration * sampleRate);
+  const out = new Float32Array(n);
+  const count = Math.round(p.masses);
+  const x = new Float64Array(count);
+  const v = new Float64Array(count);
+  const accel = new Float64Array(count);
+
+  // 基本周波数が p.freq になるよう、ばね定数と質量の比を決める。
+  const sqrtKOverM = Math.PI * p.freq / Math.sin(Math.PI / (2 * (count + 1)));
+  const kOverM = sqrtKOverM * sqrtKOverM;
+  // 安定に積分できるよう、必要ならサンプル内を分割する。
+  const omegaMax = 2 * sqrtKOverM;
+  const subSteps = clamp(Math.ceil(omegaMax / sampleRate / 0.6), 1, 16);
+  const dt = 1 / (sampleRate * subSteps);
+  const dampFactor = Math.exp(-6.91 * dt / p.decay);
+  const internalDamping = 1.5; // 高いモードほど早く弱まる内部減衰
+
+  // 打撃: 打撃位置のまわりに速度を与える。狭いほど高いモードが強い。
+  const center = p.strike * (count - 1);
+  const sigma = lerp(6, 0.7, p.hardness);
+  for (let i = 0; i < count; i++) {
+    const d = (i - center) / sigma;
+    v[i] = Math.exp(-0.5 * d * d);
+  }
+  const pickupPos = p.pickup * (count - 1);
+  const pickupIndex = Math.floor(pickupPos);
+  const pickupFrac = pickupPos - pickupIndex;
+
+  // 変位は基本角周波数で割った大きさになるため、掛け戻して音量をそろえる。
+  const outputScale = 2 * Math.PI * p.freq;
+  for (let i = 0; i < n; i++) {
+    for (let s = 0; s < subSteps; s++) {
+      // 両端は固定（変位0）として加速度を求める。
+      accel[0] = kOverM * (x[1] - 2 * x[0]) + internalDamping * (v[1] - 2 * v[0]);
+      for (let j = 1; j < count - 1; j++) {
+        accel[j] = kOverM * (x[j - 1] - 2 * x[j] + x[j + 1]) +
+          internalDamping * (v[j - 1] - 2 * v[j] + v[j + 1]);
+      }
+      accel[count - 1] = kOverM * (x[count - 2] - 2 * x[count - 1]) +
+        internalDamping * (v[count - 2] - 2 * v[count - 1]);
+      for (let j = 0; j < count; j++) {
+        v[j] = (v[j] + accel[j] * dt) * dampFactor;
+        x[j] += v[j] * dt;
+      }
+    }
+    const a = x[pickupIndex];
+    const b = x[Math.min(count - 1, pickupIndex + 1)];
+    out[i] = (a * (1 - pickupFrac) + b * pickupFrac) * outputScale;
+  }
+  return out;
+}
+
+/* ---------- 仕上げ: 直流除去・フェード・ピーク正規化 ---------- */
+
+function finalize(samples, sampleRate) {
+  const out = new Float32Array(samples.length);
+  let dcX = 0;
+  let dcY = 0;
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const y = samples[i] - dcX + 0.998 * dcY;
+    dcX = samples[i];
+    dcY = y;
+    out[i] = y;
+    peak = Math.max(peak, Math.abs(y));
+  }
+  // 増幅は6倍までに抑え、ほぼ無音の描画を無理に持ち上げない。
+  const gain = peak > 0 ? Math.min(0.89 / peak, 6) : 1;
+  const fadeIn = Math.max(1, Math.round(sampleRate * 0.003));
+  const fadeOut = Math.max(1, Math.round(sampleRate * 0.03));
+  let sumSq = 0;
+  for (let i = 0; i < out.length; i++) {
+    let f = 1;
+    if (i < fadeIn) f = i / fadeIn;
+    if (i > out.length - fadeOut) f = Math.min(f, (out.length - i) / fadeOut);
+    out[i] = clamp(out[i] * gain * f, -1, 1);
+    sumSq += out[i] * out[i];
+  }
+  return { samples: out, peakBefore: peak, rms: Math.sqrt(sumSq / out.length) };
+}
+
+/* ---------- モデル定義とUI ---------- */
+
+const hz = (v) => v.toFixed(v < 100 ? 1 : 0) + " Hz";
+const sec = (v) => v.toFixed(2).replace(/0$/, "") + " 秒";
+const pct = (v) => Math.round(v * 100) + " %";
+const ratio2 = (v) => v.toFixed(2);
+
+const MODELS = [
+  {
+    id: "karplus",
+    title: "1. Karplus-Strong 撥弦",
+    desc: "1周期分の遅延線に、ピック位置で折れる三角形状の初期変位と少量のノイズを入れ、少し鈍らせながら循環させると弦をはじいた音になります。",
+    render: renderKarplusStrong,
+    controls: [
+      { key: "freq", label: "周波数", min: 55, max: 880, value: 220, log: true, format: hz },
+      { key: "decay", label: "減衰時間", min: 0.3, max: 6, step: 0.1, value: 2.5, format: sec },
+      { key: "brightness", label: "明るさ", min: 0, max: 1, step: 0.01, value: 0.6, format: pct },
+      { key: "pick", label: "ピック位置", min: 0.05, max: 0.5, step: 0.01, value: 0.18, format: ratio2 },
+    ],
+  },
+  {
+    id: "modal",
+    title: "2. モーダル合成",
+    desc: "物体の固有振動（モード）の周波数比・強さ・減衰を表で持ち、減衰する正弦波を重ねます。打撃位置が節に近いモードは弱くなります。",
+    render: renderModal,
+    controls: [
+      { key: "kind", label: "物体", type: "select", value: "bell",
+        options: [["bar", "棒"], ["bell", "鐘"], ["membrane", "膜"]] },
+      { key: "freq", label: "周波数", min: 80, max: 1200, value: 440, log: true, format: hz },
+      { key: "decay", label: "減衰時間", min: 0.3, max: 8, step: 0.1, value: 3, format: sec },
+      { key: "strike", label: "打撃位置", min: 0.05, max: 0.95, step: 0.01, value: 0.3, format: ratio2 },
+      { key: "hardness", label: "打撃の硬さ", min: 0, max: 1, step: 0.01, value: 0.55, format: pct },
+    ],
+  },
+  {
+    id: "clarinet",
+    title: "3. 導波管クラリネット（簡易版）",
+    desc: "遅延線が管を表し、開端の反射とリードの非線形で発振します。息圧は立ち上がり・ゆらぎ・減衰を持ち、弱すぎると発音しないことがあります。",
+    render: renderClarinet,
+    controls: [
+      { key: "freq", label: "周波数", min: 98, max: 880, value: 220, log: true, format: hz },
+      { key: "breath", label: "息圧", min: 0.3, max: 0.9, step: 0.01, value: 0.58, format: ratio2 },
+      { key: "reed", label: "リードの硬さ", min: 0.8, max: 2.2, step: 0.05, value: 1.4, format: ratio2 },
+      { key: "brightness", label: "明るさ", min: 0, max: 1, step: 0.01, value: 0.65, format: pct },
+      { key: "attack", label: "息の立ち上がり", min: 0.02, max: 0.4, step: 0.01, value: 0.08, format: sec },
+      { key: "vibrato", label: "息圧のゆらぎ", min: 0, max: 1, step: 0.01, value: 0.3, format: pct },
+    ],
+  },
+  {
+    id: "mass-spring",
+    title: "4. 質量・ばねネットワーク",
+    desc: "両端を固定した質点の鎖をたたき、運動方程式を数値積分します。質点が少ないほど高いモードが非調和になり、金属的に響きます。",
+    render: renderMassSpring,
+    controls: [
+      { key: "freq", label: "周波数", min: 55, max: 660, value: 165, log: true, format: hz },
+      { key: "masses", label: "質点の数", min: 12, max: 72, step: 1, value: 36,
+        format: (v) => Math.round(v) + " 個" },
+      { key: "decay", label: "減衰時間", min: 0.3, max: 6, step: 0.1, value: 2.5, format: sec },
+      { key: "strike", label: "打撃位置", min: 0.05, max: 0.95, step: 0.01, value: 0.3, format: ratio2 },
+      { key: "pickup", label: "拾う位置", min: 0.05, max: 0.95, step: 0.01, value: 0.7, format: ratio2 },
+      { key: "hardness", label: "打撃の狭さ", min: 0, max: 1, step: 0.01, value: 0.6, format: pct },
+    ],
+  },
+];
+
+// 検証用に描画関数を公開する（画面の動作には使わない）。
+globalThis.PMSynth = {
+  renderKarplusStrong, renderModal, renderClarinet, renderMassSpring, finalize, MODELS,
+};
+
+if (typeof document !== "undefined") {
+  const statusEl = document.getElementById("status");
+  const canvas = document.getElementById("waveform");
+  const durationEl = document.getElementById("duration");
+  const volumeEl = document.getElementById("volume");
+  let audioCtx = null;
+  let currentSource = null;
+  let lastSamples = null;
+  let lastDuration = 0;
+
+  function bindShared(input, output, format) {
+    const update = () => { output.textContent = format(parseFloat(input.value)); };
+    input.addEventListener("input", update);
+    update();
+  }
+  bindShared(durationEl, document.getElementById("duration-value"),
+    (v) => v.toFixed(1) + " 秒");
+  bindShared(volumeEl, document.getElementById("volume-value"),
+    (v) => Math.round(v * 100) + " %");
+
+  // モデルごとのカードとスライダーを組み立てる。
+  const paramsByModel = new Map();
+  const container = document.getElementById("models");
+  for (const model of MODELS) {
+    const params = {};
+    paramsByModel.set(model.id, params);
+    const card = document.createElement("section");
+    card.className = "card";
+    const heading = document.createElement("h2");
+    heading.textContent = model.title;
+    const desc = document.createElement("p");
+    desc.className = "desc";
+    desc.textContent = model.desc;
+    const controls = document.createElement("div");
+    controls.className = "controls";
+    card.append(heading, desc, controls);
+
+    for (const control of model.controls) {
+      params[control.key] = control.value;
+      const row = document.createElement("div");
+      row.className = "control";
+      const id = model.id + "-" + control.key;
+      const label = document.createElement("label");
+      label.htmlFor = id;
+      label.textContent = control.label;
+      row.appendChild(label);
+
+      if (control.type === "select") {
+        const select = document.createElement("select");
+        select.id = id;
+        for (const [value, text] of control.options) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = text;
+          select.appendChild(option);
+        }
+        select.value = control.value;
+        select.addEventListener("change", () => { params[control.key] = select.value; });
+        const output = document.createElement("output");
+        row.append(select, output);
+      } else {
+        const input = document.createElement("input");
+        input.type = "range";
+        input.id = id;
+        const output = document.createElement("output");
+        output.htmlFor = id;
+        if (control.log) {
+          // 周波数は対数スケールで動かす。
+          input.min = "0";
+          input.max = "1000";
+          input.step = "1";
+          input.value = String(Math.round(1000 *
+            Math.log(control.value / control.min) / Math.log(control.max / control.min)));
+          const update = () => {
+            const t = parseFloat(input.value) / 1000;
+            params[control.key] = control.min * Math.pow(control.max / control.min, t);
+            output.textContent = control.format(params[control.key]);
+          };
+          input.addEventListener("input", update);
+          update();
+        } else {
+          input.min = String(control.min);
+          input.max = String(control.max);
+          input.step = String(control.step || 0.01);
+          input.value = String(control.value);
+          const update = () => {
+            params[control.key] = parseFloat(input.value);
+            output.textContent = control.format(params[control.key]);
+          };
+          input.addEventListener("input", update);
+          update();
+        }
+        row.append(input, output);
+      }
+      controls.appendChild(row);
+    }
+
+    const playButton = document.createElement("button");
+    playButton.type = "button";
+    playButton.textContent = "再生";
+    playButton.addEventListener("click", () => { void renderAndPlay(model); });
+    card.appendChild(playButton);
+    container.appendChild(card);
+  }
+
+  function stopCurrent() {
+    if (currentSource) {
+      try { currentSource.stop(); } catch (e) { /* すでに止まっている */ }
+      currentSource = null;
+    }
+  }
+  document.getElementById("stop").addEventListener("click", () => {
+    stopCurrent();
+    statusEl.textContent = "停止しました。";
+  });
+
+  async function renderAndPlay(model) {
+    try {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) {
+          statusEl.textContent = "このブラウザは WebAudio に対応していません。";
+          return;
+        }
+        audioCtx = new AudioContextClass();
+      }
+      await audioCtx.resume();
+      stopCurrent();
+      statusEl.textContent = model.title + " を描画しています…";
+      // 状態表示を先に描いてから重い計算に入る。
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const duration = parseFloat(durationEl.value);
+      const sampleRate = audioCtx.sampleRate;
+      const raw = model.render(paramsByModel.get(model.id), sampleRate, duration);
+      const done = finalize(raw, sampleRate);
+
+      // OfflineAudioContext で描画してから再生用バッファにする。
+      const offline = new OfflineAudioContext(1, done.samples.length, sampleRate);
+      const buffer = offline.createBuffer(1, done.samples.length, sampleRate);
+      buffer.copyToChannel(done.samples, 0);
+      const offlineSource = offline.createBufferSource();
+      offlineSource.buffer = buffer;
+      offlineSource.connect(offline.destination);
+      offlineSource.start();
+      const rendered = await offline.startRendering();
+
+      const source = audioCtx.createBufferSource();
+      source.buffer = rendered;
+      const gainNode = audioCtx.createGain();
+      gainNode.gain.value = parseFloat(volumeEl.value);
+      source.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      source.onended = () => { if (currentSource === source) currentSource = null; };
+      currentSource = source;
+      source.start();
+
+      lastSamples = rendered.getChannelData(0);
+      lastDuration = duration;
+      drawWaveform();
+      statusEl.textContent = model.title + " を再生中（" + duration.toFixed(1) +
+        " 秒、正規化前のピーク " + done.peakBefore.toFixed(3) +
+        "、RMS " + done.rms.toFixed(3) + "）。";
+    } catch (error) {
+      statusEl.textContent = "再生に失敗しました: " + error.message;
+    }
+  }
+
+  function drawWaveform() {
+    const dpr = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    const styles = getComputedStyle(document.documentElement);
+    ctx.clearRect(0, 0, width, height);
+    ctx.strokeStyle = styles.getPropertyValue("--border").trim();
+    ctx.beginPath();
+    ctx.moveTo(0, height / 2);
+    ctx.lineTo(width, height / 2);
+    ctx.stroke();
+    if (!lastSamples) {
+      ctx.fillStyle = styles.getPropertyValue("--muted").trim();
+      ctx.font = "14px system-ui, sans-serif";
+      ctx.fillText("再生すると波形がここに表示されます", 12, height / 2 - 10);
+      return;
+    }
+    ctx.strokeStyle = styles.getPropertyValue("--wave").trim();
+    ctx.beginPath();
+    const perPixel = lastSamples.length / width;
+    for (let px = 0; px < width; px++) {
+      const start = Math.floor(px * perPixel);
+      const end = Math.max(start + 1, Math.floor((px + 1) * perPixel));
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let i = start; i < end && i < lastSamples.length; i++) {
+        lo = Math.min(lo, lastSamples[i]);
+        hi = Math.max(hi, lastSamples[i]);
+      }
+      const yHi = (0.5 - hi * 0.48) * height;
+      const yLo = (0.5 - lo * 0.48) * height;
+      ctx.moveTo(px + 0.5, yHi);
+      ctx.lineTo(px + 0.5, Math.max(yLo, yHi + 1));
+    }
+    ctx.stroke();
+    ctx.fillStyle = styles.getPropertyValue("--muted").trim();
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.fillText("0 秒", 6, height - 8);
+    const label = lastDuration.toFixed(1) + " 秒";
+    ctx.fillText(label, width - ctx.measureText(label).width - 6, height - 8);
+  }
+  window.addEventListener("resize", drawWaveform);
+  drawWaveform();
+}
+</script>
+</body>
+</html>
