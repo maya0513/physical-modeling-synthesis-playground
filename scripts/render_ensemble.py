@@ -17,7 +17,13 @@ import numpy as np
 
 from pmsynth.audio import concatenate_with_gaps, write_wav, write_wav_stereo
 from pmsynth.ensemble import EnsembleOptions, render_score
-from pmsynth.instruments import INSTRUMENTS, calibrate, render_percussion
+from pmsynth.instruments import (
+    INSTRUMENTS,
+    calibrate,
+    render_guitar,
+    render_guitar_chord,
+    render_percussion,
+)
 from pmsynth.performance import PerformedNote, render_performed_note
 from pmsynth.ensemble import _render_percussion_note
 from pmsynth.score import parse_midi, parse_musicxml
@@ -25,10 +31,11 @@ from pmsynth.score import parse_midi, parse_musicxml
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def render_file(score_path: Path, out_path: Path, single: bool = False) -> None:
+def render_file(score_path: Path, out_path: Path, single: bool = False):
     score = (parse_midi(score_path) if score_path.suffix.lower() in (".mid", ".midi")
              else parse_musicxml(score_path))
-    options = EnsembleOptions(players_scale=0 if single else 1.0)
+    options = EnsembleOptions(players_scale=0 if single else 1.0,
+                              collect_stems=True)
     mix, info = render_score(score, options)
     write_wav_stereo(out_path, mix)
     print(f"{out_path.name}: {info.duration_seconds:.1f}s, "
@@ -36,13 +43,14 @@ def render_file(score_path: Path, out_path: Path, single: bool = False) -> None:
           f"render={info.render_seconds:.1f}s, peak={info.peak_before_normalize:.2f}")
     for warning in info.warnings:
         print(f"  warning: {warning}")
+    return info
 
 
 def instrument_tour() -> np.ndarray:
     """持続音の全楽器を、同じ短いフレーズで順に鳴らす。"""
     signals = []
     for spec in INSTRUMENTS.values():
-        if spec.core == "percussion":
+        if spec.core in ("percussion", "guitar"):
             continue
         center = (spec.midi_low + spec.midi_high) // 2
         phrase = np.zeros(int(2.6 * 44100))
@@ -101,13 +109,103 @@ def techniques_tour() -> np.ndarray:
     return concatenate_with_gaps(signals, gap_seconds=0.35)
 
 
+def guitar_tour() -> np.ndarray:
+    """ギター単体: アコギのストローク、アルペジオ、エレキの
+    カッティング、エレキの単音リード、パームミュートの順。"""
+    acoustic = INSTRUMENTS["acoustic_guitar"]
+    electric = INSTRUMENTS["electric_guitar"]
+    signals = []
+    # アコースティックのストローク（変ホ長調のコード）
+    signals.append(render_guitar_chord(
+        acoustic, [51, 55, 58, 63, 67], 2.8, velocity=0.75, seed=5))
+    # アルペジオ
+    arpeggio = np.zeros(int(2.8 * 44100))
+    for index, midi in enumerate((51, 58, 63, 67, 70, 67, 63, 58)):
+        one = render_guitar(acoustic, midi, 1.6, velocity=0.65,
+                            seed=20 + index)
+        start = int(index * 0.28 * 44100)
+        end = min(arpeggio.size, start + one.size)
+        arpeggio[start:end] += one[:end - start]
+    signals.append(arpeggio)
+    # エレキのカッティング（裏拍のコードと表拍のミュート）
+    cutting = np.zeros(int(2.4 * 44100))
+    for eighth in range(8):
+        start = int(eighth * 0.27 * 44100)
+        if eighth % 2 == 0:
+            one = render_guitar(electric, 51, 0.3, velocity=0.6,
+                                seed=40 + eighth, mute=True)
+            end = min(cutting.size, start + one.size)
+            cutting[start:end] += one[:end - start]
+        else:
+            one = render_guitar_chord(electric, [58, 63, 67], 0.3,
+                                      velocity=0.8, seed=40 + eighth,
+                                      mute=True)
+            end = min(cutting.size, start + one.size)
+            cutting[start:end] += one[:end - start]
+    signals.append(cutting)
+    # エレキの単音リード
+    lead = np.zeros(int(2.8 * 44100))
+    for index, midi in enumerate((75, 79, 77, 75, 72, 74, 75)):
+        one = render_guitar(electric, midi, 0.9, velocity=0.85,
+                            seed=60 + index)
+        start = int(index * 0.36 * 44100)
+        end = min(lead.size, start + one.size)
+        lead[start:end] += one[:end - start]
+    signals.append(lead)
+    # パームミュートの低音ライン
+    palm = np.zeros(int(2.0 * 44100))
+    for index, midi in enumerate((39, 39, 46, 39, 51, 46, 39, 39)):
+        one = render_guitar(electric, midi, 0.5, velocity=0.8,
+                            seed=80 + index, palm_mute=True)
+        start = int(index * 0.24 * 44100)
+        end = min(palm.size, start + one.size)
+        palm[start:end] += one[:end - start]
+    signals.append(palm)
+    return concatenate_with_gaps(signals, gap_seconds=0.4)
+
+
+def balance_figure(path: Path, infos: dict) -> None:
+    """役割ごとの音量寄与（電力シェア）の図。"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from pmsynth.ensemble import ROLES
+
+    role_order = ["melody", "counter", "bass", "rhythm", "hit", "harmony"]
+    labels = [ROLES[role].label_ja for role in role_order]
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    x = np.arange(len(infos))
+    bottom = np.zeros(len(infos))
+    for role, label in zip(role_order, labels):
+        shares = []
+        for info in infos.values():
+            total = sum(float(np.mean(stem ** 2))
+                        for stem in info.stems.values()) or 1.0
+            power = sum(float(np.mean(stem ** 2))
+                        for name, stem in info.stems.items()
+                        if info.part_roles.get(name) == role)
+            shares.append(power / total * 100)
+        ax.bar(x, shares, bottom=bottom, label=role)
+        bottom += np.array(shares)
+    ax.set_xticks(x, list(infos.keys()))
+    ax.set_ylabel("power share (%)")
+    ax.set_title("role balance (dry stems)")
+    ax.legend(ncol=6, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+    print(path.name)
+
+
 def calibration_figure(path: Path) -> None:
     """音高誤差と明るさの較正図。楽器×強弱（音域の中央）。"""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    sustained = [s for s in INSTRUMENTS.values() if s.core != "percussion"]
+    sustained = [s for s in INSTRUMENTS.values()
+                 if s.core not in ("percussion", "guitar")]
     dynamics = [0.18, 0.32, 0.45, 0.58, 0.72, 0.88]
     cents = np.zeros((len(sustained), len(dynamics)))
     centroid = np.zeros_like(cents)
@@ -141,8 +239,9 @@ def spectrogram_figure(path: Path) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(2, 1, figsize=(11, 6), sharex=False)
-    for ax, name in zip(axes, ("ensemble-chorale", "ensemble-march-fragment")):
+    fig, axes = plt.subplots(3, 1, figsize=(11, 8), sharex=False)
+    for ax, name in zip(axes, ("ensemble-chorale", "ensemble-march-fragment",
+                               "ensemble-pops-fragment")):
         with wave.open(str(ROOT / "examples" / f"{name}.wav")) as wav:
             sr = wav.getframerate()
             data = np.frombuffer(wav.readframes(wav.getnframes()),
@@ -166,11 +265,20 @@ def main() -> None:
         return
     started = time.perf_counter()
     examples = ROOT / "examples"
-    render_file(ROOT / "scores/chorale.musicxml", examples / "ensemble-chorale.wav")
+    infos = {}
+    infos["chorale"] = render_file(
+        ROOT / "scores/chorale.musicxml", examples / "ensemble-chorale.wav")
     render_file(ROOT / "scores/chorale.musicxml",
                 examples / "ensemble-chorale-single.wav", single=True)
-    render_file(ROOT / "scores/march-fragment.musicxml",
-                examples / "ensemble-march-fragment.wav")
+    infos["march"] = render_file(
+        ROOT / "scores/march-fragment.musicxml",
+        examples / "ensemble-march-fragment.wav")
+    infos["pops"] = render_file(
+        ROOT / "scores/pops-fragment.musicxml",
+        examples / "ensemble-pops-fragment.wav")
+    write_wav(examples / "ensemble-guitar.wav", guitar_tour())
+    print("ensemble-guitar.wav")
+    balance_figure(ROOT / "docs/figures/ensemble-balance.png", infos)
     write_wav(examples / "ensemble-instruments.wav", instrument_tour())
     print("ensemble-instruments.wav")
     write_wav(examples / "ensemble-percussion.wav", percussion_tour())

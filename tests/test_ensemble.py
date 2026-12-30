@@ -124,3 +124,18 @@ def test_bus_saturation_reduces_crest():
     assert np.max(np.abs(saturated)) < np.max(np.abs(signal))
     # 小さい信号はほぼそのまま
     assert abs(saturated[0] - 0.1) < 0.01
+
+
+def test_pops_fragment_roles_and_guitar():
+    score = parse_musicxml(SCORES / "pops-fragment.musicxml")
+    roles = {part.name: part_role(part) for part in score.parts}
+    assert roles["Alto Saxophone Solo"] == "melody"
+    assert roles["Electric Guitar"] == "rhythm"
+    assert roles["Tuba"] == "bass"
+    assert roles["Trumpet in Bb"] == "hit"
+    assert roles["Horn in F"] == "harmony"
+    guitar = next(p for p in score.parts if p.name == "Electric Guitar")
+    assert guitar.instrument == "electric_guitar"
+    # カッティングの和音がある（同じ開始拍に複数音）
+    starts = [n.start_beat for n in guitar.notes]
+    assert len(starts) != len(set(starts))

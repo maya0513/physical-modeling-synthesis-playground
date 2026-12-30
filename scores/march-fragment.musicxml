@@ -27,7 +27,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions><transpose><diatonic>0</diatonic><chromatic>12</chromatic></transpose></attributes>
 <direction><direction-type><dynamics><mf/></dynamics></direction-type></direction>
-<direction><direction-type><words>role:melody</words></direction-type></direction>
+<direction><direction-type><words>role:counter</words></direction-type></direction>
 <note><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><accent/></articulations></notations></note>
 <note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><staccato/></articulations></notations></note>
 <note><pitch><step>F</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><staccato/></articulations></notations></note>
@@ -128,7 +128,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions></attributes>
 <direction><direction-type><dynamics><mp/></dynamics></direction-type></direction>
-<direction><direction-type><words>role:melody</words></direction-type></direction>
+<direction><direction-type><words>role:counter</words></direction-type></direction>
 <note><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><accent/></articulations></notations></note>
 <note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><staccato/></articulations></notations></note>
 <note><pitch><step>F</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><staccato/></articulations></notations></note>
@@ -281,7 +281,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions><transpose><diatonic>0</diatonic><chromatic>24</chromatic></transpose></attributes>
 <direction><direction-type><dynamics><mf/></dynamics></direction-type></direction>
-<direction><direction-type><words>role:melody</words></direction-type></direction>
+<direction><direction-type><words>role:counter</words></direction-type></direction>
 <note><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><accent/></articulations></notations></note>
 <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><staccato/></articulations></notations></note>
 <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><notations><articulations><staccato/></articulations></notations></note>

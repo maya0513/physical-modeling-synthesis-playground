@@ -219,7 +219,7 @@ def chorale() -> str:
     parts.append(harmony("Clarinet in Bb 1", -2, 70, "mf"))
     parts.append(harmony("Clarinet in Bb 2", -2, 65, "mp"))
     parts.append(harmony("Alto Saxophone", -9, 65, "mp"))
-    parts.append(harmony("Trumpet in Bb", -2, 70, "mf", role="counter"))
+    parts.append(harmony("Trumpet in Bb", -2, 70, "mf"))
     parts.append(harmony("Horn in F", -7, 62, "mp"))
     parts.append(harmony("Trombone", 0, 58, "mf"))
     parts.append(harmony("Euphonium", 0, 58, "mf", role="counter"))
@@ -238,8 +238,8 @@ def march() -> str:
     parts = []
 
     def melody_part(name: str, transpose: int, octave: int, dynamic: str,
-                    tempo: bool = False) -> PartSpec:
-        part = PartSpec(name, transpose, role="melody")
+                    tempo: bool = False, role: str = "melody") -> PartSpec:
+        part = PartSpec(name, transpose, role=role)
         part.directions += [(0, "dynamic", dynamic)]
         if tempo:
             part.directions.insert(0, (0, "tempo", "120"))
@@ -268,12 +268,12 @@ def march() -> str:
                 part.add(bar * 4 + beat, midi + octave, 1, **options)
         return part
 
-    parts.append(melody_part("Piccolo", 12, 12, "mf"))
+    parts.append(melody_part("Piccolo", 12, 12, "mf", role="counter"))
     parts.append(melody_part("Flute", 0, 12, "mf", tempo=True))
-    parts.append(melody_part("Oboe", 0, 0, "mp"))
+    parts.append(melody_part("Oboe", 0, 0, "mp", role="counter"))
     parts.append(melody_part("Clarinet in Bb 1", -2, 0, "mf"))
     parts.append(melody_part("Trumpet in Bb 1", -2, 0, "f"))
-    parts.append(melody_part("Glockenspiel", 24, 12, "mf"))
+    parts.append(melody_part("Glockenspiel", 24, 12, "mf", role="counter"))
 
     def accompaniment(name: str, transpose: int, center: int, dynamic: str) -> PartSpec:
         """2拍目と4拍目に和音を置く後打ち。"""
@@ -414,7 +414,7 @@ def pops() -> str:
     for name, transpose, center in (("Flute", 0, 79),
                                     ("Clarinet in Bb 1", -2, 70)):
         part = PartSpec(name, transpose, role="counter")
-        part.directions += [(0, "dynamic", "mp")]
+        part.directions += [(0, "dynamic", "mf")]
         part.add(0, None, 8)
         for bar in range(2, 12):
             chord = tones_near(bars_chords[bar], center, count=1)[0]
@@ -425,7 +425,7 @@ def pops() -> str:
     for name, transpose, center in (("Clarinet in Bb 2", -2, 63),
                                     ("Horn in F", -7, 60)):
         part = PartSpec(name, transpose, role="harmony")
-        part.directions += [(0, "dynamic", "p")]
+        part.directions += [(0, "dynamic", "mp")]
         for bar, chord_name in enumerate(bars_chords):
             part.add(bar * 4, tones_near(chord_name, center), 2)
             part.add(bar * 4 + 2, tones_near(chord_name, center + 2), 2)
@@ -494,6 +494,27 @@ def pops() -> str:
                 part.add(position, midi, beats, **options)
                 position += beats
         parts.append(part)
+
+    # リズムギター: 裏拍のコード・カッティングと、表拍のミュート音。
+    # 土台の一部として、ドラムと低音の間を埋める。
+    guitar = PartSpec("Electric Guitar", 0, role="rhythm", players=1)
+    guitar.directions += [(0, "dynamic", "mf")]
+    for bar, chord_name in enumerate(bars_chords):
+        if bar == 11:
+            guitar.add(bar * 4, tones_near(chord_name, 62, count=4), 2,
+                       articulations=("accent",))
+            guitar.add(bar * 4 + 2, None, 2)
+            continue
+        root, _ = POPS_CHORDS[chord_name]
+        for eighth in range(8):
+            start = bar * 4 + eighth * 0.5
+            if eighth % 2 == 0:
+                guitar.add(start, root + 12, 0.5,
+                           articulations=("staccato",))
+            else:
+                guitar.add(start, tones_near(chord_name, 62, count=3), 0.5,
+                           articulations=("staccato", "accent"))
+    parts.append(guitar)
 
     # ヴィブラフォンのコンピング（コードトーンの分散）
     vib = PartSpec("Vibraphone", 0, role="rhythm")
