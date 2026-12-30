@@ -88,3 +88,34 @@ def test_timpani_pitch_is_clear():
     measured = peak_frequency(signal[4410:44100], 44100)
     cents = abs(1200 * np.log2(measured / midi_to_freq(50)))
     assert cents < 60
+
+
+def test_full_bore_instruments_have_even_harmonics():
+    """円錐管・金管は偶数倍音を持ち、クラリネットは弱い。"""
+    import numpy as np
+
+    from pmsynth.audio import midi_to_freq
+    from pmsynth.instruments import breath_for_dynamic, render_sustained
+
+    def harmonic_db(key, midi, harmonic):
+        spec = INSTRUMENTS[key]
+        sr = 44100
+        freq = midi_to_freq(midi)
+        envelope = np.minimum(1.0, np.arange(sr) / (0.06 * sr))
+        signal = render_sustained(
+            spec, np.full(sr, freq),
+            breath_for_dynamic(spec, 0.72) * envelope,
+            sr, seed=7, brightness=0.72)[sr // 2:int(sr * 0.9)]
+        magnitude = np.abs(np.fft.rfft(signal * np.hanning(len(signal))))
+        freqs = np.fft.rfftfreq(len(signal), 1 / sr)
+        amps = []
+        for number in (1, harmonic):
+            low = np.searchsorted(freqs, freq * number * 0.94)
+            high = np.searchsorted(freqs, freq * number * 1.06)
+            amps.append(magnitude[low:high].max())
+        return 20 * np.log10(amps[1] / amps[0])
+
+    clarinet = harmonic_db("clarinet", 72, 2)
+    assert harmonic_db("alto_sax", 65, 2) > clarinet + 4
+    assert harmonic_db("trumpet", 69, 2) > clarinet + 4
+    assert harmonic_db("oboe", 74, 2) > clarinet + 4

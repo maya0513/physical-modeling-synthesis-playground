@@ -135,6 +135,22 @@ def _phrase_groups(notes: list[Note]) -> list[list[int]]:
     return groups
 
 
+def _shared_timing_offset(score: Score, beat: float) -> float:
+    """全パート共通の時間の流れ。
+
+    フレーズの中ほどでわずかに前に進み、終わりで戻る。
+    最後の数拍は少し遅くなる。全パートに同じずれを与えるので、
+    合奏がばらばらにならずに呼吸する。
+    """
+    phrase_beats = 8.0
+    phase = (beat % phrase_beats) / phrase_beats
+    offset = -0.028 * np.sin(np.pi * phase)
+    remaining = score.total_beats - beat
+    if remaining < 4.0:
+        offset += 0.10 * ((4.0 - max(remaining, 0.0)) / 4.0) ** 2
+    return float(offset)
+
+
 def perform_part(score: Score, part: Part,
                  role: str = "harmony") -> list[PerformedNote]:
     """1パートを演奏音符列に変換する。roleはパートの役割。"""
@@ -177,15 +193,28 @@ def perform_part(score: Score, part: Part,
 
     performed: list[PerformedNote] = []
     active_annotations: dict = {}
+    one_shot_annotations: dict = {}
+    one_shot_beat = -1.0
     annotation_index = 0
     for index, note in enumerate(notes):
         while (annotation_index < len(annotations_sorted)
                and annotations_sorted[annotation_index].start_beat <= note.start_beat):
-            active_annotations.update(
-                parse_annotation(annotations_sorted[annotation_index].text))
+            parsed = parse_annotation(
+                annotations_sorted[annotation_index].text)
+            # fallやglissなどは、その音だけに効く。muteやflutterは続く。
+            for key, value in parsed.items():
+                if key in ("fall", "gliss", "choke", "dampen", "open"):
+                    one_shot_annotations[key] = value
+                    one_shot_beat = annotations_sorted[
+                        annotation_index].start_beat
+                else:
+                    active_annotations[key] = value
             annotation_index += 1
-        start = score.beat_to_seconds(note.start_beat)
-        end = score.beat_to_seconds(note.start_beat + note.duration_beats)
+        start = score.beat_to_seconds(note.start_beat) \
+            + _shared_timing_offset(score, note.start_beat)
+        end = score.beat_to_seconds(note.start_beat + note.duration_beats) \
+            + _shared_timing_offset(
+                score, note.start_beat + note.duration_beats)
         duration = max(end - start, 0.03)
         if note.grace:
             start = max(0.0, start - 0.09)
@@ -209,9 +238,14 @@ def perform_part(score: Score, part: Part,
             slur_to_next=slur_to_next,
             cents_offset=intonation.get(
                 (part.part_id, round(note.start_beat, 6), note.midi_sounding), 0.0),
-            annotations=dict(active_annotations),
+            annotations={**active_annotations,
+                         **(one_shot_annotations
+                            if abs(one_shot_beat - note.start_beat) < 1e-6
+                            else {})},
             gliss_to_midi=(next_note.midi_sounding
-                           if active_annotations.get("gliss") and next_note else None),
+                           if one_shot_annotations.get("gliss")
+                           and abs(one_shot_beat - note.start_beat) < 1e-6
+                           and next_note else None),
             start_beat=note.start_beat,
             duration_beats=note.duration_beats,
             phrase_id=phrase_of[index],
@@ -266,6 +300,7 @@ def render_performed_phrase(spec: InstrumentSpec, notes: list[PerformedNote],
     dynamic_curve = np.zeros(count)
     gain_curve = np.zeros(count)
     envelope_curve = np.zeros(count)
+    vibrato_curve = np.zeros(count)
     tongue_events: list[tuple[float, float]] = []  # (時刻, 強さ)
 
     for index, note in enumerate(notes):
@@ -322,16 +357,24 @@ def render_performed_phrase(spec: InstrumentSpec, notes: list[PerformedNote],
             breath_curve[start_i:end_i], breath_levels * envelope)
 
         # 音の高さ。寄せ、微細な寄り、ビブラート、スラーでの移り。
-        cents = np.full(end_i - start_i, note.cents_offset + detune_cents)
+        # 和音への寄せは、吹き始めてから耳で合わせて進む
+        cents = note.cents_offset * _smoothstep((local_t - 0.05) / 0.30) \
+            + detune_cents
         depth = spec.vibrato_cents * float(note.annotations.get("vib", 1.0)) \
             * vibrato_depth_scale
         if depth > 0:
             onset = _smoothstep((local_t - vibrato_onset) / 0.38)
             # ビブラートは音が長いほど深くなり、フレーズの後半で少し増す
             depth_curve = depth * onset * (0.75 + 0.45 * note.phrase_position)
-            cents = cents + depth_curve * np.sin(
-                2 * np.pi * spec.vibrato_rate * vibrato_rate_scale
-                * (t[start_i:end_i]) + vibrato_phase)
+            rate = {"flute": 5.2, "piccolo": 5.4, "oboe": 5.6,
+                    "bassoon": 5.0, "soprano_sax": 5.4, "alto_sax": 5.2,
+                    "tenor_sax": 5.0, "baritone_sax": 4.8,
+                    "trumpet": 5.4, "horn": 4.9, "trombone": 4.9,
+                    "euphonium": 5.1}.get(spec.key, spec.vibrato_rate)
+            wave = np.sin(2 * np.pi * rate * vibrato_rate_scale
+                          * t[start_i:end_i] + vibrato_phase)
+            cents = cents + depth_curve * wave
+            vibrato_curve[start_i:end_i] = onset * wave
         midi_curve = note.midi + cents / 100.0
         if note.slur_from_previous and index > 0:
             previous_midi = notes[index - 1].midi
@@ -371,10 +414,14 @@ def render_performed_phrase(spec: InstrumentSpec, notes: list[PerformedNote],
     freq_curve = freq_curve * 2.0 ** (cents_wander / 1200.0)
     breath_curve = breath_curve * (
         1.0 + _slow_fluctuation(count, sample_rate, seed * 17 + 3, 0.028))
+    # ビブラートは音高だけでなく息にも入る。フルートでは特に大きい。
+    vibrato_breath = {"jet": 0.085, "reed": 0.030, "lip": 0.028}[spec.core]
+    breath_curve = breath_curve * (1.0 + vibrato_breath * vibrato_curve)
 
     level = float(np.mean(dynamic_curve[dynamic_curve > 0])) \
         if np.any(dynamic_curve > 0) else 0.5
-    brightness = np.clip(dynamic_curve * tone_scale, 0.0, 1.0)
+    brightness = np.clip(dynamic_curve * tone_scale
+                         + 0.045 * vibrato_curve, 0.0, 1.0)
     signal = render_sustained(
         spec, freq_curve, breath_curve, sample_rate, seed=seed,
         mute=any(n.annotations.get("mute") for n in notes),

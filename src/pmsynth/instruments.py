@@ -72,6 +72,7 @@ class InstrumentSpec:
     # ギター用（core="guitar"）: "acoustic" / "electric"
     guitar_kind: str = ""
     saturation: float = 1.0     # ループ内飽和の強さ。ジェットは弱める（音高がずれるため）
+    bore: str = "full"          # "closed"は片側が閉じた円筒管（クラリネット）、他は全倍音型
     delay_scale: float = 1.0    # 較正による遅延の倍率補正
     delay_offset: float = 0.0   # 較正による遅延のサンプル単位補正
 
@@ -99,11 +100,11 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
           breath_pp=0.08, breath_ff=0.2, radiation_hz=3600,
           formant_hz=500, formant_db=3.5, vibrato_cents=10, onset_seconds=0.02, noise_gain=0.007, gain=0.85,
           players=2, pan=0.15, row=1),
-    _spec("clarinet", "クラリネット", "reed", 50, 94, loop_a=0.35,
+    _spec("clarinet", "クラリネット", "reed", 50, 94, bore="closed", loop_a=0.35,
           loop_a_slope=0.1, stiffness=0.7, exc_mix=0.35,
           breath_pp=0.09, breath_ff=0.24, radiation_hz=4800,
           noise_gain=0.007, gain=0.8, players=8, pan=-0.05, row=0),
-    _spec("bass_clarinet", "バスクラリネット", "reed", 38, 82, loop_a=0.28,
+    _spec("bass_clarinet", "バスクラリネット", "reed", 38, 82, bore="closed", loop_a=0.28,
           loop_a_slope=0.08, stiffness=0.65, exc_mix=0.35,
           breath_pp=0.09, breath_ff=0.24, radiation_hz=3600,
           onset_seconds=0.016, noise_gain=0.007, gain=0.85, players=1, pan=0.1, row=1),
@@ -191,7 +192,8 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
 @njit(cache=True, fastmath=True)
 def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
                       exc_mix_curve, reflection_curve, steep_curve,
-                      dp_scale, noise_gain, saturation, state_coeff, seed):
+                      dp_scale, noise_gain, saturation, state_coeff, seed,
+                      jet_delay_curve, even_curve, asym_curve):
     """管の中を行き来する波と、入口の震えを描く。
 
     リードや唇には重さがあるため、開き方は一瞬では変わらない。
@@ -203,6 +205,8 @@ def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
     hist = np.zeros(count)
     lowpass = 0.0
     lowpass2 = 0.0
+    full_lowpass = 0.0
+    full_lowpass2 = 0.0
     dc = 0.0
     opening_state = 0.5
     exc_state = 0.0
@@ -221,6 +225,20 @@ def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
         lowpass += a * (delayed - lowpass)
         lowpass2 += a * (lowpass - lowpass2)
         bore = 0.72 * lowpass + 0.28 * lowpass2
+        # 1周期遅れて戻る波。円錐管・両端の開いた管・金管では
+        # 偶数倍音も管に残るため、この戻りが要る。片側が閉じた
+        # 円筒管のクラリネットでは弱くする。
+        full_pos = n - 2.0 * delay
+        full_index = int(np.floor(full_pos))
+        full_frac = full_pos - full_index
+        full_delayed = 0.0
+        if full_index >= 0:
+            full_delayed = hist[full_index] * (1.0 - full_frac)
+            if full_index + 1 < count:
+                full_delayed += hist[full_index + 1] * full_frac
+        full_lowpass += a * (full_delayed - full_lowpass)
+        full_lowpass2 += a * (full_lowpass - full_lowpass2)
+        bore_full = 0.72 * full_lowpass + 0.28 * full_lowpass2
         breath = breath_curve[n]
         rng_state = (rng_state * np.int64(1103515245) + np.int64(12345)) & np.int64(0x7FFFFFFF)
         noise = (rng_state / 1073741824.0 - 1.0) * noise_gain
@@ -240,7 +258,7 @@ def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
             opening_state += state_coeff * (target - opening_state)
             exc = opening_state * np.tanh(2.0 * dp)
         else:  # 空気の噴流
-            jet_pos = n - delay * 0.8
+            jet_pos = n - jet_delay_curve[n]
             jet_index = int(np.floor(jet_pos))
             jet_frac = jet_pos - jet_index
             jet_delayed = 0.0
@@ -253,7 +271,8 @@ def _sustained_kernel(delay_curve, a_curve, breath_curve, core, stiffness,
             exc_state += state_coeff * (target - exc_state)
             exc = exc_state
         dc += 0.001 * (exc - dc)
-        value = reflection_curve[n] * bore \
+        value = reflection_curve[n] * bore + even_curve[n] * bore_full \
+            + asym_curve[n] * (bore * bore - 0.25) \
             + exc_mix_curve[n] * (exc - dc)
         # 強い音で波の形が崩れ、高い成分が増える
         value = value + steep_curve[n] * value * abs(value)
@@ -359,20 +378,36 @@ def render_sustained(spec: InstrumentSpec, freq_curve: np.ndarray,
     phase_delay = np.arctan2((1 - a_curve) * np.sin(omega),
                              1 - (1 - a_curve) * np.cos(omega)) / omega
     compensation = 0.0 if spec.core == "jet" else 1.0
-    delay_curve = sample_rate / (2.0 * freq_curve) - compensation * phase_delay
+    # 半周期で反転して戻る波と、1周期で戻る波を分けて持つ。
+    # 前者だけだと全楽器が奇数倍音中心のクラリネット型になる。
+    delay_curve = sample_rate / (2.0 * freq_curve) \
+        - compensation * phase_delay
     delay_curve = delay_curve * spec.delay_scale + spec.delay_offset
     # 入口の震えの遅れで音程が下がる分を、系統と強弱で補正する
     if spec.core == "jet":
         delay_curve = delay_curve * (0.962 + 0.014 * bright)
     elif spec.core == "lip":
-        delay_curve = delay_curve * (0.994 - 0.010 * (1.0 - bright)
+        delay_curve = delay_curve * (1.008 - 0.010 * (1.0 - bright)
                                      - 0.006 * register)
     delay_curve = np.maximum(delay_curve, 2.0)
     # 音孔から音が漏れる高さを超えると、管の中へ戻る波が弱まる
     cutoff = character.get("cutoff", 99999)
     leak = 1.0 / (1.0 + np.exp(-np.log2(np.maximum(freq_curve, 1.0) / cutoff)
                                * 2.2))
-    reflection_curve = spec.reflection * (1.0 - 0.16 * leak)
+    if spec.bore == "closed":
+        reflection_curve = -abs(spec.reflection) * (1.0 - 0.16 * leak)
+        even_base = 0.045
+    else:
+        reflection_curve = -0.66 * abs(spec.reflection) * (1.0 - 0.16 * leak)
+        even_base = {"reed": 0.40, "lip": 0.38, "jet": 0.30}[spec.core]
+        if spec.key in ("horn", "euphonium", "tuba", "bassoon"):
+            even_base = 0.34
+    even_curve = even_base * (0.72 + 0.55 * bright)
+    # 弁の開閉は上下対称ではない。円錐管・金管・フルートでは
+    # その非対称さが偶数倍音を生む。クラリネットでは弱くする。
+    asym_base = 0.025 if spec.bore == "closed" else {
+        "reed": -0.30, "lip": 0.34, "jet": 0.20}[spec.core]
+    asym_curve = asym_base * (0.65 + 0.65 * bright)
     exc_mix_curve = spec.exc_mix * (0.86 + 0.28 * bright)
     steep_base = {"lip": 0.09, "reed": 0.035, "jet": 0.015}[spec.core]
     steep_curve = steep_base * bright ** 2
@@ -382,10 +417,16 @@ def render_sustained(spec: InstrumentSpec, freq_curve: np.ndarray,
         state_hz = 2200.0
     state_coeff = 1.0 - np.exp(-2.0 * np.pi * state_hz / sample_rate)
     core = {"reed": CORE_REED, "lip": CORE_LIP, "jet": CORE_JET}[spec.core]
+    # 空気の噴流は、強く吹くほど速く進んで縁に届く。
+    # そのため遅れは強弱で短くなり、音程と音域の境目に効く。
+    jet_delay_curve = delay_curve * (0.90 - 0.06 * bright)
+    # 弁と管の釣り合いで振幅が決まる分を増やし、飽和への依存を減らす
+    saturation = spec.saturation * (1.0 if spec.core == "jet" else 0.72)
     signal = _sustained_kernel(
         delay_curve, a_curve, breath_curve, core, spec.stiffness,
         exc_mix_curve, reflection_curve, steep_curve, spec.dp_scale,
-        spec.noise_gain * noise_scale, spec.saturation, state_coeff, seed)
+        spec.noise_gain * noise_scale, saturation, state_coeff, seed,
+        jet_delay_curve, even_curve, asym_curve)
     # ベルや音孔から音が出るとき、高い成分ほど外へ出やすい
     radiation = character.get("radiation", 0.3)
     derivative = np.gradient(signal) * sample_rate / (2.0 * np.pi * 900.0)
