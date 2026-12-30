@@ -334,9 +334,14 @@ def _render_guitar_note(spec, note: PerformedNote, sample_rate: int,
     decay = 0.35 if mute else 2.6
     duration = max(note.duration_seconds, decay) if not mute \
         else max(note.duration_seconds, 0.3)
-    return render_guitar(spec, note.midi, duration, velocity,
-                         sample_rate, seed=seed, mute=mute,
-                         palm_mute=palm_mute)
+    excitation = "finger" if note.annotations.get("finger") else "pick"
+    drive = note.annotations.get("drive")
+    pickup = note.annotations.get("pickup", "bridge")
+    return render_guitar(
+        spec, note.midi, duration, velocity, sample_rate, seed=seed,
+        mute=mute, palm_mute=palm_mute, excitation=excitation,
+        pickup=pickup if isinstance(pickup, str) else "bridge",
+        drive=float(drive) if isinstance(drive, (int, float)) else None)
 
 
 def _render_percussion_note(spec, note: PerformedNote, sample_rate: int,

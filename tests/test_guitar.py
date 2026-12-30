@@ -62,3 +62,44 @@ def test_guitar_identification():
     assert identify_instrument("エレキギター") == "electric_guitar"
     assert identify_instrument("Guitar") == "acoustic_guitar"
     assert identify_instrument("アコースティックギター") == "acoustic_guitar"
+
+
+def test_pick_is_brighter_than_finger():
+    spec = INSTRUMENTS["acoustic_guitar"]
+    finger = render_guitar(spec, 57, 1.2, velocity=0.75, seed=3,
+                           excitation="finger")
+    pick = render_guitar(spec, 57, 1.2, velocity=0.75, seed=3,
+                         excitation="pick")
+    segment = slice(0, int(0.25 * SR))
+    assert spectral_centroid(pick[segment], SR) > spectral_centroid(
+        finger[segment], SR)
+
+
+def test_open_string_rings_longer_than_fretted_same_pitch():
+    spec = INSTRUMENTS["acoustic_guitar"]
+    open_tone = render_guitar(spec, 64, 2.5, velocity=0.7, seed=3)
+    fretted = render_guitar(spec, 64, 2.5, velocity=0.7, seed=3,
+                            string_midi=59)
+    tail = slice(int(1.2 * SR), int(2.2 * SR))
+    assert _rms(open_tone[tail]) > _rms(fretted[tail])
+
+
+def test_higher_harmonics_survive_attack():
+    # 前のモデルは高い倍音がほぼ消え、基音だけの笛のような音だった。
+    spec = INSTRUMENTS["acoustic_guitar"]
+    signal = render_guitar(spec, 52, 1.0, velocity=0.8, seed=3)
+    segment = signal[int(0.02 * SR):int(0.3 * SR)]
+    spectrum = np.abs(np.fft.rfft(segment * np.hanning(segment.size)))
+    freqs = np.fft.rfftfreq(segment.size, 1 / SR)
+    fundamental = spectrum[np.argmin(np.abs(freqs - midi_to_freq(52)))]
+    fifth = spectrum[np.argmin(np.abs(freqs - 5 * midi_to_freq(52)))]
+    assert fifth > fundamental * 0.03
+
+
+def test_drive_adds_harmonics():
+    spec = INSTRUMENTS["electric_guitar"]
+    clean = render_guitar(spec, 52, 0.8, velocity=0.7, seed=3, drive=0.05)
+    driven = render_guitar(spec, 52, 0.8, velocity=0.7, seed=3, drive=1.4)
+    segment = slice(int(0.03 * SR), int(0.4 * SR))
+    assert spectral_centroid(driven[segment], SR) > spectral_centroid(
+        clean[segment], SR)
