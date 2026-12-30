@@ -8,7 +8,9 @@
 方式の違いが分かる順に代表音をつないである。
 吹奏楽の合奏描画（楽譜からオフライン描画）は
 [docs/ensemble.md](docs/ensemble.md) にあり、
-まず聴くなら `examples/ensemble-pops-fragment.wav`
+まず聴くなら `examples/ensemble-guitar-ab.wav`
+（旧ギターと新ギターの聴き比べ）と
+`examples/ensemble-pops-fragment.wav`
 （サックス旋律とリズムギターを含むポップス風断片）。
 ギター単体は `examples/ensemble-guitar.wav`。
 全音源の索引と聴く順番は [docs/listening.md](docs/listening.md)、
@@ -27,7 +29,7 @@
 | 有限差分 | `src/pmsynth/fdtd.py` | `examples/fdtd-*.wav` | 膜と板の偏微分方程式を格子で解く |
 | 微分可能な適合 | `src/pmsynth/fit.py` | `examples/fit-*.wav` | 目標音にモードを勾配で合わせる |
 | 外部OSS比較 | `external/` | `examples/external-*.wav` | Faust / ChucK / Csound の例 |
-| 吹奏楽の合奏 | `src/pmsynth/{score,performance,instruments,ensemble}.py` | `examples/ensemble-*.wav` | MusicXMLから全部のパートを描画 |
+| 吹奏楽の合奏 | `src/pmsynth/{score,performance,instruments,guitar,percussion,ensemble}.py` | `examples/ensemble-*.wav` | MusicXMLから全部のパートを描画 |
 
 共通部品は `src/pmsynth/audio.py`（WAV書き出し）と
 `src/pmsynth/analysis.py`（音高・倍音・減衰・明るさの測定）。
