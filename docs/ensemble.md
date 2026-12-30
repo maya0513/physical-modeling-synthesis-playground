@@ -10,6 +10,9 @@ SWAM級のソロ音色は目標にしていない。
 次に `examples/ensemble-march-fragment.wav`（58人、全編成）。
 楽器単体は `examples/ensemble-instruments.wav`（持続音15種）と
 `examples/ensemble-percussion.wav`（打楽器11種）。
+特殊奏法は `examples/ensemble-techniques.wav`
+（通常、ミュート、フラッター、グリッサンド、フォール、
+スネアのロール、ティンパニのロールの順）。
 
 ![合奏のスペクトログラム](figures/ensemble-spectrograms.png)
 
@@ -118,4 +121,5 @@ mise自体がこのVMに入っていないため、mise経由の実行は未検�
 - 奏法の規則は近似で、フレーズの山やブレスの位置は
   楽譜の強弱とスラーからしか分からない。
 - 打楽器のロール、シンバルの種類分け（クラッシュ／サスペンデッド）は未対応。
-- MIDI入力は未対応。MusicXMLのみ。
+- MIDI入力は補助対応（GMプログラムと打楽器ノートで楽器を特定、
+  強弱はベロシティから。スラーやアーティキュレーションは付かない）。

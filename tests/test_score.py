@@ -63,3 +63,38 @@ def test_identify_and_annotation():
     assert identify_instrument("アルトサックス") == "alto_sax"
     assert identify_instrument("Unknown Thing") is None
     assert parse_annotation("mute vib:0.8") == {"mute": True, "vib": 0.8}
+
+
+def test_parse_midi(tmp_path):
+    from pmsynth.score import parse_midi
+
+    def vlq(value):
+        out = [value & 0x7F]
+        value >>= 7
+        while value:
+            out.append((value & 0x7F) | 0x80)
+            value >>= 7
+        return bytes(reversed(out))
+
+    track = b""
+    track += vlq(0) + b"\xff\x03\x07Trumpet"
+    track += vlq(0) + b"\xff\x51\x03\x07\xa1\x20"  # 500000us = 120BPM
+    track += vlq(0) + bytes([0xC0, 56])
+    track += vlq(0) + bytes([0x90, 70, 100])
+    track += vlq(480) + bytes([0x80, 70, 0])
+    track += vlq(0) + bytes([0x99, 38, 90])   # スネア
+    track += vlq(240) + bytes([0x89, 38, 0])
+    track += vlq(0) + b"\xff\x2f\x00"
+    midi = (b"MThd" + (6).to_bytes(4, "big") + (0).to_bytes(2, "big")
+            + (1).to_bytes(2, "big") + (480).to_bytes(2, "big")
+            + b"MTrk" + len(track).to_bytes(4, "big") + track)
+    path = tmp_path / "test.mid"
+    path.write_bytes(midi)
+    score = parse_midi(path)
+    assert score.tempo_map == [(0.0, 120.0)]
+    instruments = {part.instrument for part in score.parts}
+    assert instruments == {"trumpet", "snare_drum"}
+    trumpet = next(p for p in score.parts if p.instrument == "trumpet")
+    assert trumpet.notes[0].midi_sounding == 70
+    assert trumpet.notes[0].duration_beats == 1.0
+    assert trumpet.notes[0].dynamic > 0.7

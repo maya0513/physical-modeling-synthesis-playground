@@ -32,6 +32,8 @@
 - `ensemble-instruments.wav` — 持続音15種を同じフレーズで順に
   （ピッコロからチューバまで、楽器表の順）
 - `ensemble-percussion.wav` — 打楽器11種を順に
+- `ensemble-techniques.wav` — ミュート、フラッター、グリッサンド、
+  フォール、ロール
 
 ## 全音源
 

@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
+
 # 強弱記号から 0..1 のレベルへ。pp=0.18 から fff=1.0。
 DYNAMIC_LEVELS = {
     "pppp": 0.08, "ppp": 0.12, "pp": 0.18, "p": 0.32, "mp": 0.45,
@@ -320,3 +321,128 @@ def parse_annotation(text: str) -> dict[str, float | bool]:
     for key, value in _ANNOTATION_PATTERN.findall(text.lower()):
         result[key] = float(value) if value else True
     return result
+
+
+# General MIDIプログラム番号（0始まり）から楽器キーへ
+_GM_PROGRAMS = {
+    9: "glockenspiel", 12: "marimba", 13: "xylophone", 14: "chimes",
+    47: "timpani", 56: "trumpet", 57: "trombone", 58: "tuba",
+    59: "trumpet", 60: "horn", 61: "horn", 64: "soprano_sax",
+    65: "alto_sax", 66: "tenor_sax", 67: "baritone_sax", 68: "oboe",
+    69: "oboe", 70: "bassoon", 71: "clarinet", 72: "piccolo", 73: "flute",
+}
+_GM_PERCUSSION = {
+    35: "bass_drum", 36: "bass_drum", 38: "snare_drum", 40: "snare_drum",
+    49: "cymbals", 57: "cymbals", 54: "tambourine", 81: "triangle",
+}
+
+
+def _read_vlq(data: bytes, position: int) -> tuple[int, int]:
+    value = 0
+    while True:
+        byte = data[position]
+        position += 1
+        value = (value << 7) | (byte & 0x7F)
+        if not byte & 0x80:
+            return value, position
+
+
+def parse_midi(path: str | Path) -> Score:
+    """Standard MIDI Fileを読む補助入力。強弱はベロシティから取る。
+
+    トラック名があれば楽器特定に使い、無ければGMプログラム番号、
+    チャンネル10（0始まり9）は打楽器のノート番号で特定する。
+    スラーやアーティキュレーションはMIDIに無いため付かない。
+    """
+    data = Path(path).read_bytes()
+    if data[:4] != b"MThd":
+        raise ValueError("not a Standard MIDI File")
+    header_length = int.from_bytes(data[4:8], "big")
+    track_count = int.from_bytes(data[10:12], "big")
+    division = int.from_bytes(data[12:14], "big")
+    if division & 0x8000:
+        raise ValueError("SMPTE division is not supported")
+    position = 8 + header_length
+    tempo_map: list[tuple[float, float]] = []
+    parts: dict[tuple[int, int, str], Part] = {}
+    total_beats = 0.0
+
+    for _ in range(track_count):
+        if data[position:position + 4] != b"MTrk":
+            break
+        track_length = int.from_bytes(data[position + 4:position + 8], "big")
+        track_end = position + 8 + track_length
+        position += 8
+        tick = 0
+        running_status = 0
+        track_name = ""
+        programs: dict[int, int] = {}
+        open_notes: dict[tuple[int, int], tuple[int, int]] = {}
+        while position < track_end:
+            delta, position = _read_vlq(data, position)
+            tick += delta
+            status = data[position]
+            if status & 0x80:
+                position += 1
+                if status < 0xF0:
+                    running_status = status
+            else:
+                status = running_status
+            beat = tick / division
+            total_beats = max(total_beats, beat)
+            if status == 0xFF:
+                meta_type = data[position]
+                length, position = _read_vlq(data, position + 1)
+                payload = data[position:position + length]
+                position += length
+                if meta_type == 0x03:
+                    track_name = payload.decode("utf-8", errors="replace")
+                elif meta_type == 0x51 and length == 3:
+                    micros = int.from_bytes(payload, "big")
+                    tempo_map.append((beat, 60_000_000 / micros))
+            elif status in (0xF0, 0xF7):
+                length, position = _read_vlq(data, position)
+                position += length
+            else:
+                kind = status & 0xF0
+                channel = status & 0x0F
+                if kind in (0xC0, 0xD0):
+                    value = data[position]
+                    position += 1
+                    if kind == 0xC0:
+                        programs[channel] = value
+                else:
+                    first, second = data[position], data[position + 1]
+                    position += 2
+                    if kind == 0x90 and second > 0:
+                        open_notes[(channel, first)] = (tick, second)
+                    elif kind in (0x80, 0x90) and (channel, first) in open_notes:
+                        start_tick, velocity = open_notes.pop((channel, first))
+                        if channel == 9:
+                            instrument = _GM_PERCUSSION.get(first, "snare_drum")
+                        else:
+                            instrument = (identify_instrument(track_name)
+                                          or _GM_PROGRAMS.get(programs.get(channel, -1)))
+                        name = track_name or instrument or f"channel {channel + 1}"
+                        key = (channel, programs.get(channel, -1), instrument or name)
+                        part = parts.setdefault(
+                            key, Part(part_id=f"midi-{len(parts) + 1}",
+                                      name=name, instrument=instrument))
+                        part.notes.append(Note(
+                            part_id=part.part_id,
+                            midi_written=first,
+                            midi_sounding=first,
+                            start_beat=start_tick / division,
+                            duration_beats=max((tick - start_tick) / division, 0.05),
+                            dynamic=min(1.0, max(0.08, velocity / 127.0)),
+                        ))
+        position = track_end
+
+    deduped: dict[float, float] = {}
+    for beat, bpm in tempo_map:
+        deduped.setdefault(beat, bpm)
+    tempo = sorted(deduped.items()) or [(0.0, 120.0)]
+    if tempo[0][0] > 0:
+        tempo.insert(0, (0.0, tempo[0][1]))
+    return Score(title=Path(path).stem, parts=list(parts.values()),
+                 tempo_map=tempo, total_beats=total_beats)

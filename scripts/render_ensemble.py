@@ -19,13 +19,15 @@ from pmsynth.audio import concatenate_with_gaps, write_wav, write_wav_stereo
 from pmsynth.ensemble import EnsembleOptions, render_score
 from pmsynth.instruments import INSTRUMENTS, calibrate, render_percussion
 from pmsynth.performance import PerformedNote, render_performed_note
-from pmsynth.score import parse_musicxml
+from pmsynth.ensemble import _render_percussion_note
+from pmsynth.score import parse_midi, parse_musicxml
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def render_file(score_path: Path, out_path: Path, single: bool = False) -> None:
-    score = parse_musicxml(score_path)
+    score = (parse_midi(score_path) if score_path.suffix.lower() in (".mid", ".midi")
+             else parse_musicxml(score_path))
     options = EnsembleOptions(players_scale=0 if single else 1.0)
     mix, info = render_score(score, options)
     write_wav_stereo(out_path, mix)
@@ -69,6 +71,33 @@ def percussion_tour() -> np.ndarray:
         signals.append(render_percussion(spec, midi, 2.0, velocity=0.75, seed=5)
                        * spec.gain)
         print(f"  {spec.key}")
+    return concatenate_with_gaps(signals, gap_seconds=0.35)
+
+
+def techniques_tour() -> np.ndarray:
+    """特殊奏法: ミュート、フラッター、グリッサンド、フォール、ロール。"""
+    trumpet = INSTRUMENTS["trumpet"]
+    signals = []
+    base = dict(instrument="trumpet", midi=70, start_seconds=0.0,
+                duration_seconds=1.2, dynamic=0.72, dynamic_end=0.72)
+    signals.append(render_performed_note(
+        trumpet, PerformedNote(**base), seed=3))
+    signals.append(render_performed_note(
+        trumpet, PerformedNote(**base, annotations={"mute": True}), seed=3))
+    signals.append(render_performed_note(
+        trumpet, PerformedNote(**base, annotations={"flutter": True}), seed=3))
+    signals.append(render_performed_note(
+        trumpet, PerformedNote(**base, annotations={"gliss": True},
+                               gliss_to_midi=77), seed=3))
+    signals.append(render_performed_note(
+        trumpet, PerformedNote(**base, annotations={"fall": True}), seed=3))
+    for key in ("snare_drum", "timpani"):
+        spec = INSTRUMENTS[key]
+        note = PerformedNote(instrument=key, midi=50, start_seconds=0.0,
+                             duration_seconds=1.6, dynamic=0.45,
+                             dynamic_end=0.88, annotations={"roll": True})
+        signals.append(_render_percussion_note(spec, note, 44100, seed=9)
+                       * spec.gain)
     return concatenate_with_gaps(signals, gap_seconds=0.35)
 
 
@@ -146,6 +175,8 @@ def main() -> None:
     print("ensemble-instruments.wav")
     write_wav(examples / "ensemble-percussion.wav", percussion_tour())
     print("ensemble-percussion.wav")
+    write_wav(examples / "ensemble-techniques.wav", techniques_tour())
+    print("ensemble-techniques.wav")
     calibration_figure(ROOT / "docs/figures/ensemble-calibration.png")
     spectrogram_figure(ROOT / "docs/figures/ensemble-spectrograms.png")
     print(f"total {time.perf_counter() - started:.1f}s")
