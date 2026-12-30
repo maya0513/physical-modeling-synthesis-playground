@@ -8,7 +8,9 @@
 方式の違いが分かる順に代表音をつないである。
 吹奏楽の合奏描画（楽譜からオフライン描画）は
 [docs/ensemble.md](docs/ensemble.md) にあり、
-まず聴くなら `examples/ensemble-chorale.wav`。
+まず聴くなら `examples/ensemble-pops-fragment.wav`
+（サックス旋律とリズムギターを含むポップス風断片）。
+ギター単体は `examples/ensemble-guitar.wav`。
 全音源の索引と聴く順番は [docs/listening.md](docs/listening.md)、
 各方式の仕組みと比較は [docs/methods.md](docs/methods.md)。
 

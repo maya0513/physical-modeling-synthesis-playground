@@ -25,13 +25,23 @@
 
 詳細は [ensemble.md](ensemble.md)。
 
-- `ensemble-chorale.wav` — コラール8小節、46人。まずこれ
+- `ensemble-pops-fragment.wav` — ポップス風断片12小節、54人。まずこれ。
+  サックス旋律、低音とドラムとリズムギターの土台、後打ち、
+  トランペットの合いの手という役割分担を聴く
+- `ensemble-chorale.wav` — コラール8小節、46人
+- `ensemble-chorale-before.wav` — 役割バランス導入前のコラール。
+  上と聴き比べて、旋律の出方と塊感の差を聴く
 - `ensemble-chorale-single.wav` — 同じ曲を各パート1人（10人）で。
   ユニゾンの厚みとの差を聴く
 - `ensemble-march-fragment.wav` — マーチ風断片8小節、58人の全編成
+- `ensemble-march-fragment-before.wav` — 役割バランス導入前のマーチ断片
+- `ensemble-guitar.wav` — ギター単体。アコースティックのストローク、
+  アルペジオ、エレキのカッティング、エレキの単音リード、
+  パームミュートの順
 - `ensemble-instruments.wav` — 持続音15種を同じフレーズで順に
   （ピッコロからチューバまで、楽器表の順）
-- `ensemble-percussion.wav` — 打楽器11種を順に
+- `ensemble-percussion.wav` — 打楽器13種を順に（ハイハットと
+  ライドシンバルを含む）
 - `ensemble-techniques.wav` — ミュート、フラッター、グリッサンド、
   フォール、ロール
 
