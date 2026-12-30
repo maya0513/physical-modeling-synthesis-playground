@@ -1,0 +1,9 @@
+[tools]
+python = "3.12.16"
+uv = "0.14.0"
+just = "1.60.0"
+
+[env]
+# uvには、miseが入れたPythonを使わせる。uvが別のPythonを勝手に
+# ダウンロードして使うと、バージョン固定の意味がなくなるため。
+UV_PYTHON_PREFERENCE = "only-system"
