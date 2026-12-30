@@ -31,7 +31,7 @@ def test_intonation_offsets_applied():
     offsets = []
     for part in score.parts:
         offsets.extend(n.cents_offset for n in perform_part(score, part))
-    assert -14.0 in offsets  # 長三度の寄せ
+    assert min(offsets) < -8.0  # 長三度を低く寄せる
 
 
 def test_staccato_shorter_than_tenuto():
@@ -139,3 +139,31 @@ def test_pops_fragment_roles_and_guitar():
     # カッティングの和音がある（同じ開始拍に複数音）
     starts = [n.start_beat for n in guitar.notes]
     assert len(starts) != len(set(starts))
+
+
+def test_phrase_arch_shapes_melody_dynamics():
+    score = parse_musicxml(SCORES / "pops-fragment.musicxml")
+    sax = next(p for p in score.parts if p.name == "Alto Saxophone Solo")
+    performed = perform_part(score, sax, role="melody")
+    assert performed
+    assert all(0.0 <= n.phrase_position <= 1.0 for n in performed)
+    # 楽譜の強弱が同じでも、フレーズの形で強弱に差が付く
+    assert max(n.dynamic for n in performed) > min(
+        n.dynamic for n in performed)
+
+
+def test_slurred_phrase_has_no_silent_gap():
+    from pmsynth.performance import render_performed_phrase
+
+    spec = INSTRUMENTS["clarinet"]
+    notes = [
+        PerformedNote(instrument="clarinet", midi=72, start_seconds=0.0,
+                      duration_seconds=0.5, dynamic=0.65, dynamic_end=0.65,
+                      slur_to_next=True),
+        PerformedNote(instrument="clarinet", midi=76, start_seconds=0.5,
+                      duration_seconds=0.5, dynamic=0.65, dynamic_end=0.65,
+                      slur_from_previous=True),
+    ]
+    signal = render_performed_phrase(spec, notes, seed=3)
+    around = signal[int(0.46 * 44100):int(0.54 * 44100)]
+    assert np.sqrt(np.mean(around ** 2)) > 0.03

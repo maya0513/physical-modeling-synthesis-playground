@@ -27,7 +27,8 @@ from scipy.signal import butter, fftconvolve, sosfilt
 
 from .audio import SAMPLE_RATE
 from .instruments import INSTRUMENTS, render_guitar, render_percussion
-from .performance import PerformedNote, perform_part, render_performed_note
+from .performance import (PerformedNote, perform_part,
+                          render_performed_note, render_performed_phrase)
 from .score import Part, Score, parse_annotation
 
 
@@ -125,6 +126,7 @@ class _PlayerProfile:
     vibrato_depth_scale: float
     vibrato_onset: float
     noise_scale: float
+    tone_scale: float = 1.0
 
 
 def _player_profiles(rng: np.random.Generator, players: int,
@@ -144,28 +146,46 @@ def _player_profiles(rng: np.random.Generator, players: int,
             vibrato_depth_scale=float(np.clip(rng.normal(1.0, 0.25), 0.5, 1.6)),
             vibrato_onset=float(np.clip(rng.normal(0.24, 0.07), 0.1, 0.45)),
             noise_scale=float(np.clip(rng.normal(1.0, 0.3), 0.4, 1.8)),
+            tone_scale=float(np.clip(rng.normal(1.0, 0.10), 0.78, 1.22)),
         ))
     return profiles
 
 
 def _hall_ir(sample_rate: int, decay_seconds: float, seed: int) -> np.ndarray:
-    """ステレオの合成残響IR。初期反射のタップ＋指数減衰雑音。"""
+    """ホールの響き。壁や床からの早い反射と、遅れて残る響き。
+
+    低い音は長く残り、高い音は壁や客席に吸われて早く消える。
+    左右で反射の時刻を少しずらすことで、広がりが出る。
+    """
     rng = np.random.default_rng(seed)
     count = int(decay_seconds * sample_rate)
     t = np.arange(count) / sample_rate
     ir = np.zeros((count, 2))
+    bands = [(40, 320, 1.15, 0.85), (320, 1400, 1.0, 0.62),
+             (1400, 4200, 0.72, 0.42), (4200, 11000, 0.38, 0.24)]
     for channel in range(2):
-        noise = rng.standard_normal(count)
-        sos = butter(2, 3800, btype="low", fs=sample_rate, output="sos")
-        noise = sosfilt(sos, noise)
-        envelope = np.exp(-t / (decay_seconds / 3.2))
-        envelope[:int(0.012 * sample_rate)] *= np.linspace(
-            0.0, 1.0, int(0.012 * sample_rate))
-        ir[:, channel] = noise * envelope
-        for delay_ms, gain in ((23, 0.35), (41, 0.28), (67, 0.2), (103, 0.14)):
-            index = int(delay_ms / 1000 * sample_rate) + channel * 37
+        total = np.zeros(count)
+        for low, high, level, decay_scale in bands:
+            noise = rng.standard_normal(count)
+            sos = butter(2, [low, high], btype="band", fs=sample_rate,
+                         output="sos")
+            band = sosfilt(sos, noise)
+            band = band / (np.sqrt(np.mean(band ** 2)) + 1e-9)
+            envelope = np.exp(-t / (decay_seconds * decay_scale / 3.0))
+            total += band * envelope * level
+        # 直接音の後に壁・床・天井から返ってくる早い反射
+        predelay = int(0.014 * sample_rate)
+        total[:predelay] *= np.linspace(0.0, 1.0, predelay)
+        for delay_ms, gain in ((19, 0.42), (31, 0.34), (47, 0.27),
+                               (71, 0.20), (103, 0.15), (149, 0.10)):
+            index = int(delay_ms / 1000 * sample_rate) + channel * 53
             if index < count:
-                ir[index, channel] += gain * (1 if channel == 0 else -0.8)
+                total[index] += gain * (1 if channel == 0 else -0.82)
+                # 反射は少し鈍る
+                width = int(0.0012 * sample_rate)
+                total[index:index + width] += gain * 0.35 * np.exp(
+                    -np.arange(width) / (0.0004 * sample_rate))
+        ir[:, channel] = total
     ir /= np.max(np.abs(ir)) + 1e-9
     return ir * 0.5
 
@@ -199,6 +219,26 @@ def render_score(score: Score, options: EnsembleOptions | None = None,
     part_roles: dict[str, str] = {}
     stems: dict[str, np.ndarray] = {}
 
+    def place(signal, start_seconds, pan, wet_scale, stem):
+        """1つの音を座席の位置に置き、残響への送りも足す。"""
+        left = np.sqrt((1 - pan) / 2)
+        right = np.sqrt((1 + pan) / 2)
+        start_index = int(start_seconds * sample_rate)
+        if start_index < 0:
+            signal = signal[-start_index:]
+            start_index = 0
+        end_index = min(count, start_index + signal.size)
+        if end_index <= start_index:
+            return
+        segment = signal[:end_index - start_index]
+        dry[start_index:end_index, 0] += segment * left
+        dry[start_index:end_index, 1] += segment * right
+        wet_send[start_index:end_index, 0] += segment * left * wet_scale
+        wet_send[start_index:end_index, 1] += segment * right * wet_scale
+        if stem is not None:
+            stem[start_index:end_index, 0] += segment * left
+            stem[start_index:end_index, 1] += segment * right
+
     for part in score.parts:
         if part.instrument is None or part.instrument not in INSTRUMENTS:
             warnings.append(f"楽器を特定できないパートを飛ばした: {part.name}")
@@ -218,6 +258,76 @@ def render_score(score: Score, options: EnsembleOptions | None = None,
         profiles = _player_profiles(
             rng, players, options, setting.timing_sd * options.timing_scale)
         stem = np.zeros((count, 2)) if options.collect_stems else None
+
+        # 管楽器はフレーズを通して描き、管の状態を持ち越す。
+        # 和音は奏者を分けて担当し、奏者ごとに音の列を作る。
+        if spec.core not in ("percussion", "guitar"):
+            groups_tmp: dict[float, list[PerformedNote]] = {}
+            for note in performed:
+                groups_tmp.setdefault(round(note.start_seconds, 6),
+                                      []).append(note)
+            avg_group = (np.mean([len(g) for g in groups_tmp.values()])
+                         if groups_tmp else 1.0)
+            assigned_notes: dict[int, list[PerformedNote]] = {
+                player: [] for player in range(players)}
+            for group in groups_tmp.values():
+                for note_index, note in enumerate(group):
+                    assigned = [p for p in range(players)
+                                if p % len(group) == note_index % len(group)]
+                    if not assigned:
+                        assigned = [note_index % players]
+                    for player in assigned:
+                        assigned_notes[player].append(note)
+                        voices += 1
+            section_timing = float(rng.normal(0, 0.0018)) if players > 1 else 0.0
+            divisor = np.sqrt(max(1.0, players / max(avg_group, 1.0)))
+            for player, player_notes in assigned_notes.items():
+                if not player_notes:
+                    continue
+                profile = profiles[player]
+                # 休みが長い所と、ミュートの切り替えでフレーズを分ける
+                segments: list[list[PerformedNote]] = [[player_notes[0]]]
+                for note in player_notes[1:]:
+                    previous = segments[-1][-1]
+                    gap = note.start_seconds - (
+                        previous.start_seconds + previous.duration_seconds)
+                    mute_change = bool(note.annotations.get("mute")) != bool(
+                        previous.annotations.get("mute"))
+                    if gap > 0.4 or gap < -0.01 or mute_change:
+                        segments.append([note])
+                    else:
+                        segments[-1].append(note)
+                pan = float(np.clip(
+                    spec.pan * setting.pan_scale
+                    + (player - (players - 1) / 2) * 0.05, -0.85, 0.85))
+                for segment_notes in segments:
+                    seed = int(rng.integers(1, 2 ** 31 - 1))
+                    signal = render_performed_phrase(
+                        spec, segment_notes, sample_rate, seed=seed,
+                        detune_cents=profile.detune_cents,
+                        vibrato_phase=profile.vibrato_phase,
+                        gain_scale=profile.gain / divisor * setting.gain,
+                        vibrato_rate_scale=profile.vibrato_rate_scale,
+                        vibrato_depth_scale=profile.vibrato_depth_scale,
+                        vibrato_onset=profile.vibrato_onset,
+                        noise_scale=profile.noise_scale,
+                        tone_scale=profile.tone_scale)
+                    # 後ろの列ほど遠く、空気で高い音が少し落ちる
+                    if spec.row:
+                        cutoff = max(5200.0, 12500.0 - 1900.0 * spec.row)
+                        signal = sosfilt(
+                            butter(2, cutoff, btype="low", fs=sample_rate,
+                                   output="sos"), signal)
+                        signal = signal / (1.0 + 0.055 * spec.row)
+                    timing = section_timing + (
+                        profile.timing_seconds if players > 1 else 0.0)
+                    place(signal,
+                          segment_notes[0].start_seconds + timing
+                          + spec.row * 0.0025 - spec.onset_seconds,
+                          pan, (0.3 + 0.14 * spec.row) * setting.wet, stem)
+            if stem is not None:
+                stems[part.name] = stem
+            continue
 
         # 和音（同じ開始時刻の複数音）は奏者を分けて担当する
         groups: dict[float, list[PerformedNote]] = {}
@@ -272,28 +382,10 @@ def render_score(score: Score, options: EnsembleOptions | None = None,
                     pan = float(np.clip(
                         spec.pan * setting.pan_scale
                         + (player - (players - 1) / 2) * 0.05, -0.85, 0.85))
-                    left = np.sqrt((1 - pan) / 2)
-                    right = np.sqrt((1 + pan) / 2)
-                    row_delay = spec.row * 0.0025
-                    # 立ち上がり遅延を前倒しして、アタックの芯を拍に揃える
-                    start_index = int((note.start_seconds + timing
-                                       + row_delay - spec.onset_seconds)
-                                      * sample_rate)
-                    if start_index < 0:
-                        signal = signal[-start_index:]
-                        start_index = 0
-                    end_index = min(count, start_index + signal.size)
-                    if end_index <= start_index:
-                        continue
-                    segment = signal[:end_index - start_index]
-                    dry[start_index:end_index, 0] += segment * left
-                    dry[start_index:end_index, 1] += segment * right
-                    send = (0.3 + 0.14 * spec.row) * setting.wet
-                    wet_send[start_index:end_index, 0] += segment * left * send
-                    wet_send[start_index:end_index, 1] += segment * right * send
-                    if stem is not None:
-                        stem[start_index:end_index, 0] += segment * left
-                        stem[start_index:end_index, 1] += segment * right
+                    place(signal,
+                          note.start_seconds + timing
+                          + spec.row * 0.0025 - spec.onset_seconds,
+                          pan, (0.3 + 0.14 * spec.row) * setting.wet, stem)
         if stem is not None:
             stems[part.name] = stem
 
