@@ -51,3 +51,40 @@ def test_percussion_finite_and_audible(spec):
 def test_breath_mapping_monotonic():
     for spec in SUSTAINED:
         assert breath_for_dynamic(spec, 0.1) < breath_for_dynamic(spec, 0.9)
+
+
+def test_percussion_velocity_changes_brightness():
+    # 強く叩くほどマレットの接触が短くなり、高い成分が増える
+    spec = INSTRUMENTS["marimba"]
+    ratios = []
+    for velocity in (0.25, 0.9):
+        signal = render_percussion(spec, 60, 0.8, velocity=velocity, seed=5)
+        segment = signal[int(0.01 * 44100):int(0.25 * 44100)]
+        spectrum = np.abs(np.fft.rfft(segment * np.hanning(segment.size)))
+        freqs = np.fft.rfftfreq(segment.size, 1 / 44100)
+        fundamental = spectrum[np.argmin(np.abs(freqs - 261.6))]
+        upper = spectrum[np.argmin(np.abs(freqs - 4 * 261.6))]
+        ratios.append(upper / fundamental)
+    assert ratios[1] > ratios[0] * 1.5
+
+
+def test_open_hi_hat_rings_longer_than_closed():
+    spec = INSTRUMENTS["hi_hat"]
+    closed = render_percussion(spec, 60, 1.2, velocity=0.8, seed=5,
+                               open_amount=0.0)
+    opened = render_percussion(spec, 60, 1.2, velocity=0.8, seed=5,
+                               open_amount=1.0)
+    tail = slice(int(0.4 * 44100), int(1.0 * 44100))
+    assert np.sqrt(np.mean(opened[tail] ** 2)) > \
+        np.sqrt(np.mean(closed[tail] ** 2)) * 3
+
+
+def test_timpani_pitch_is_clear():
+    from pmsynth.analysis import peak_frequency
+    from pmsynth.audio import midi_to_freq
+
+    signal = render_percussion(INSTRUMENTS["timpani"], 50, 1.5,
+                               velocity=0.8, seed=5)
+    measured = peak_frequency(signal[4410:44100], 44100)
+    cents = abs(1200 * np.log2(measured / midi_to_freq(50)))
+    assert cents < 60

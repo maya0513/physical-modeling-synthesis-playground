@@ -29,7 +29,7 @@ from scipy.signal import butter, sosfilt
 
 from .audio import SAMPLE_RATE, midi_to_freq
 from .guitar import render_guitar, render_guitar_chord  # noqa: F401
-from .modal import modal_synthesis
+from .percussion import render_percussion  # noqa: F401
 
 CORE_REED, CORE_LIP, CORE_JET = 0, 1, 2
 
@@ -300,91 +300,6 @@ def render_sustained(spec: InstrumentSpec, freq_curve: np.ndarray,
     if mute:
         signal = signal * 0.55
     return signal
-
-
-def _noise_burst(duration: float, sample_rate: int, seed: int,
-                 decay_seconds: float) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    count = int(duration * sample_rate)
-    t = np.arange(count) / sample_rate
-    return rng.standard_normal(count) * np.exp(-t / max(decay_seconds, 1e-4))
-
-
-def render_percussion(spec: InstrumentSpec, midi: int, duration: float,
-                      velocity: float, sample_rate: int = SAMPLE_RATE,
-                      seed: int = 1) -> np.ndarray:
-    """打楽器1打。モーダル合成と雑音の混合。velocityは0..1。"""
-    kind = spec.perc_kind
-    freq = midi_to_freq(midi)
-    count = int(duration * sample_rate)
-    signal = np.zeros(count)
-    if kind == "timpani":
-        signal += modal_synthesis(freq, duration, sample_rate, model="membrane",
-                                  t60=2.8, damping_exponent=0.5)
-        signal += 0.25 * _noise_burst(duration, sample_rate, seed, 0.03)
-    elif kind == "snare":
-        tone = modal_synthesis(185.0, min(duration, 0.4), sample_rate,
-                               model="membrane", t60=0.18)
-        signal[:tone.size] += 0.7 * tone[:count]
-        noise = _noise_burst(duration, sample_rate, seed, 0.09)
-        sos = butter(2, [1400, 9000], btype="band", fs=sample_rate, output="sos")
-        signal += 0.9 * sosfilt(sos, noise)
-    elif kind == "bass_drum":
-        signal += modal_synthesis(55.0, duration, sample_rate, model="membrane",
-                                  t60=0.9, damping_exponent=0.6)
-        noise = _noise_burst(duration, sample_rate, seed, 0.05)
-        sos = butter(2, 400, btype="low", fs=sample_rate, output="sos")
-        signal += 0.6 * sosfilt(sos, noise)
-    elif kind == "cymbals":
-        # シンバルはモーダル＋雑音の混合（承認済みの切り捨て条件）
-        signal += 0.5 * modal_synthesis(320.0, duration, sample_rate,
-                                        model="plate", t60=3.5,
-                                        damping_exponent=0.35)
-        noise = _noise_burst(duration, sample_rate, seed, 1.4)
-        sos = butter(2, 5500, btype="high", fs=sample_rate, output="sos")
-        signal += 0.8 * sosfilt(sos, noise)
-    elif kind in ("glockenspiel", "xylophone", "marimba", "vibraphone",
-                  "triangle", "chimes"):
-        model = "bell" if kind == "chimes" else "bar"
-        t60 = {"glockenspiel": 2.5, "xylophone": 0.5, "marimba": 1.3,
-               "vibraphone": 3.0, "triangle": 4.0, "chimes": 4.0}[kind]
-        base = 6200.0 if kind == "triangle" else freq
-        tone = modal_synthesis(base, duration, sample_rate, model=model, t60=t60,
-                               damping_exponent=0.8)
-        if kind == "vibraphone":
-            t = np.arange(count) / sample_rate
-            tone = tone * (0.75 + 0.25 * np.sin(2 * np.pi * 4.5 * t))
-        if kind == "marimba":
-            sos = butter(2, 3500, btype="low", fs=sample_rate, output="sos")
-            tone = sosfilt(sos, tone)
-        signal += tone
-        signal += 0.15 * _noise_burst(duration, sample_rate, seed, 0.01)
-    elif kind == "hi_hat":
-        # 閉じたハイハット: 高域雑音の短い打撃＋金属モード
-        noise = _noise_burst(duration, sample_rate, seed, 0.045)
-        sos = butter(2, 7500, btype="high", fs=sample_rate, output="sos")
-        signal += 0.85 * sosfilt(sos, noise)
-        tone = modal_synthesis(8400.0, min(duration, 0.3),
-                               sample_rate, model="bar", t60=0.25)
-        signal[:tone.size] += 0.25 * tone[:count]
-    elif kind == "ride":
-        # ライド: ピング（棒モード）とウォッシュ（雑音）
-        signal += 0.45 * modal_synthesis(4200.0, duration, sample_rate,
-                                          model="bar", t60=1.6,
-                                          damping_exponent=0.5)
-        noise = _noise_burst(duration, sample_rate, seed, 0.7)
-        sos = butter(2, 6000, btype="high", fs=sample_rate, output="sos")
-        signal += 0.45 * sosfilt(sos, noise)
-    elif kind == "tambourine":
-        noise = _noise_burst(duration, sample_rate, seed, 0.25)
-        sos = butter(2, 6500, btype="high", fs=sample_rate, output="sos")
-        signal += 0.7 * sosfilt(sos, noise)
-        signal += 0.3 * modal_synthesis(7200.0, duration, sample_rate,
-                                        model="bar", t60=0.8)
-    else:
-        raise ValueError(f"unknown percussion kind: {kind}")
-    # 強打ほど明るくする簡易な速度感度
-    return signal[:count] * (0.25 + 0.75 * velocity)
 
 
 def calibrate(spec: InstrumentSpec, midis: list[int],

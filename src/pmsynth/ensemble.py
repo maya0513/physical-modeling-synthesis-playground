@@ -350,21 +350,49 @@ def _render_percussion_note(spec, note: PerformedNote, sample_rate: int,
     if "accent" in note.articulations or "marcato" in note.articulations:
         velocity = min(1.0, velocity * 1.25)
     kind = spec.perc_kind
-    decay = {"cymbals": 3.2, "timpani": 2.2, "chimes": 3.0, "triangle": 2.5,
-             "glockenspiel": 1.8, "vibraphone": 2.2, "ride": 1.6,
-             "hi_hat": 0.25}.get(kind, 0.8)
+    decay = {"cymbals": 3.4, "timpani": 2.6, "chimes": 3.2, "triangle": 2.6,
+             "glockenspiel": 2.0, "vibraphone": 2.6, "ride": 1.8,
+             "hi_hat": 0.35, "bass_drum": 1.4, "tambourine": 0.9}.get(kind, 0.9)
+    open_value = note.annotations.get("open", 0.0)
+    open_amount = float(open_value) if isinstance(open_value, (int, float)) \
+        else 0.75
+    if kind == "hi_hat" and open_amount > 0:
+        decay = max(decay, 0.35 + 1.5 * open_amount)
+    dampen = bool(note.annotations.get("choke")
+                  or note.annotations.get("dampen")
+                  or "staccato" in note.articulations
+                  and kind in ("cymbals", "triangle", "vibraphone"))
     duration = max(note.duration_seconds, decay)
     if note.annotations.get("roll"):
-        # ロール: 細かい打撃の列として描く
-        hits = max(2, int(note.duration_seconds * 13))
-        total = int((note.duration_seconds + decay * 0.5) * sample_rate)
+        # ロールは楽器ごとに打つ速さが違い、左右の手で強さと時刻が
+        # 少しずつ違う。強弱が上がるほど速く、強く打つ。
+        rates = {"timpani": 11, "snare": 16, "bass_drum": 8,
+                 "cymbals": 10, "triangle": 16, "tambourine": 14,
+                 "marimba": 12, "vibraphone": 12, "xylophone": 13,
+                 "glockenspiel": 13, "chimes": 9, "ride": 11,
+                 "hi_hat": 14}
+        rate = rates.get(kind, 12) * (0.82 + 0.35 * velocity)
+        hits = max(2, int(note.duration_seconds * rate))
+        total = int((note.duration_seconds + decay * 0.55) * sample_rate)
         signal = np.zeros(total)
+        rng = np.random.default_rng(seed)
         for hit in range(hits):
-            one = render_percussion(spec, note.midi, decay, velocity,
-                                    sample_rate, seed=seed + hit)
-            start = int(hit / 13 * sample_rate)
+            progress = hit / max(hits - 1, 1)
+            hit_velocity = velocity * float(np.clip(
+                rng.normal(0.92 if hit % 2 else 1.0, 0.07), 0.55, 1.15))
+            # ロールの終わりは少し持ち上げて、余韻へ渡す
+            hit_velocity *= 0.88 + 0.22 * progress
+            one = render_percussion(
+                spec, note.midi, decay, min(hit_velocity, 1.0),
+                sample_rate, seed=seed + hit * 13,
+                open_amount=open_amount, dampen=dampen,
+                strike_position=0.26 if hit % 2 else 0.34)
+            start = int((hit / rate + rng.normal(0, 0.0035)) * sample_rate)
+            start = max(0, start)
             end = min(total, start + one.size)
-            signal[start:end] += one[:end - start] * 0.55
+            if end > start:
+                signal[start:end] += one[:end - start] * 0.52
         return signal
     return render_percussion(spec, note.midi, duration, velocity,
-                             sample_rate, seed=seed)
+                             sample_rate, seed=seed,
+                             open_amount=open_amount, dampen=dampen)

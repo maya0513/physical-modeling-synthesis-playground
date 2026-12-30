@@ -37,39 +37,14 @@
 from __future__ import annotations
 
 import numpy as np
-from numba import njit
 from scipy.signal import butter, resample_poly, sosfilt
 
 from .audio import SAMPLE_RATE, midi_to_freq
+from .modes import render_modes as _mode_bank
 
 # 開放弦（低い方から E A D G B E）
 OPEN_STRINGS = (40, 45, 50, 55, 59, 64)
 _SCALE_LENGTH = 0.648  # 弦の長さ（m）。一般的なギターの目安
-
-
-@njit(cache=True, fastmath=True)
-def _mode_bank(count, freqs, amps, taus, phases, sample_rate):
-    """減衰する正弦波の集まりを描く。各音は前の2サンプルから作る。"""
-    signal = np.zeros(count)
-    for mode in range(freqs.shape[0]):
-        omega = 2.0 * np.pi * freqs[mode] / sample_rate
-        radius = np.exp(-1.0 / (taus[mode] * sample_rate))
-        coeff = 2.0 * radius * np.cos(omega)
-        radius_sq = radius * radius
-        amp = amps[mode]
-        phase = phases[mode]
-        prev2 = amp * np.cos(phase)
-        if count > 0:
-            signal[0] += prev2
-        if count > 1:
-            prev1 = amp * radius * np.cos(omega + phase)
-            signal[1] += prev1
-            for n in range(2, count):
-                value = coeff * prev1 - radius_sq * prev2
-                signal[n] += value
-                prev2 = prev1
-                prev1 = value
-    return signal
 
 
 def _peaking(freq: float, gain_db: float, sample_rate: int, q: float = 1.0):
