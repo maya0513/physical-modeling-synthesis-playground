@@ -18,6 +18,7 @@
 <attributes><divisions>4</divisions></attributes>
 <direction><direction-type><dynamics><mf/></dynamics></direction-type></direction>
 <direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>72</per-minute></metronome></direction-type><sound tempo="72"/></direction>
+<direction><direction-type><words>role:melody</words></direction-type></direction>
 <note><pitch><step>F</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>D</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -58,6 +59,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions></attributes>
 <direction><direction-type><dynamics><mp/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:counter</words></direction-type></direction>
 <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>D</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -94,6 +96,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions><transpose><diatonic>0</diatonic><chromatic>-2</chromatic></transpose></attributes>
 <direction><direction-type><dynamics><mf/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:harmony</words></direction-type></direction>
 <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -130,6 +133,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions><transpose><diatonic>0</diatonic><chromatic>-2</chromatic></transpose></attributes>
 <direction><direction-type><dynamics><mp/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:harmony</words></direction-type></direction>
 <note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -166,6 +170,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions><transpose><diatonic>0</diatonic><chromatic>-9</chromatic></transpose></attributes>
 <direction><direction-type><dynamics><mp/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:harmony</words></direction-type></direction>
 <note><pitch><step>D</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -202,6 +207,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions><transpose><diatonic>0</diatonic><chromatic>-2</chromatic></transpose></attributes>
 <direction><direction-type><dynamics><mf/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:counter</words></direction-type></direction>
 <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -238,6 +244,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions><transpose><diatonic>0</diatonic><chromatic>-7</chromatic></transpose></attributes>
 <direction><direction-type><dynamics><mp/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:harmony</words></direction-type></direction>
 <note><pitch><step>A</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -274,6 +281,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions></attributes>
 <direction><direction-type><dynamics><mf/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:harmony</words></direction-type></direction>
 <note><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -310,6 +318,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions></attributes>
 <direction><direction-type><dynamics><mf/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:counter</words></direction-type></direction>
 <note><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
@@ -346,6 +355,7 @@
 <measure number="1">
 <attributes><divisions>4</divisions></attributes>
 <direction><direction-type><dynamics><mf/></dynamics></direction-type></direction>
+<direction><direction-type><words>role:bass</words></direction-type></direction>
 <note><pitch><step>B</step><alter>-1</alter><octave>2</octave></pitch><duration>8</duration><voice>1</voice></note>
 <note><pitch><step>E</step><alter>-1</alter><octave>3</octave></pitch><duration>8</duration><voice>1</voice></note>
 </measure>
