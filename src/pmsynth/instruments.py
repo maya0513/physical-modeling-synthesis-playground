@@ -419,7 +419,7 @@ def render_sustained(spec: InstrumentSpec, freq_curve: np.ndarray,
     core = {"reed": CORE_REED, "lip": CORE_LIP, "jet": CORE_JET}[spec.core]
     # 空気の噴流は、強く吹くほど速く進んで縁に届く。
     # そのため遅れは強弱で短くなり、音程と音域の境目に効く。
-    jet_delay_curve = delay_curve * (0.90 - 0.06 * bright)
+    jet_delay_curve = delay_curve * (0.86 - 0.02 * bright)
     # 弁と管の釣り合いで振幅が決まる分を増やし、飽和への依存を減らす
     saturation = spec.saturation * (1.0 if spec.core == "jet" else 0.72)
     signal = _sustained_kernel(
