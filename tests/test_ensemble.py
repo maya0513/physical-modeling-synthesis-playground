@@ -2,10 +2,16 @@ from pathlib import Path
 
 import numpy as np
 
-from pmsynth.ensemble import EnsembleOptions, render_score
+from pmsynth.ensemble import (
+    EnsembleOptions,
+    _bus_saturate,
+    _player_profiles,
+    part_role,
+    render_score,
+)
 from pmsynth.instruments import INSTRUMENTS
 from pmsynth.performance import PerformedNote, perform_part, render_performed_note
-from pmsynth.score import parse_musicxml
+from pmsynth.score import Part, parse_musicxml
 
 SCORES = Path(__file__).resolve().parent.parent / "scores"
 
@@ -73,3 +79,48 @@ def test_unison_players_add_voices():
     _, full = render_score(score, EnsembleOptions(players_scale=1.0, seed=1))
     assert full.players_total > single.players_total
     assert full.voices > single.voices * 2
+
+
+def test_part_role_annotation_and_inference():
+    from pmsynth.score import Annotation
+
+    annotated = Part(part_id="P1", name="Flute", instrument="flute",
+                     annotations=[Annotation("P1", 0, "role:melody")])
+    assert part_role(annotated) == "melody"
+    assert part_role(Part("P2", "Tuba", "tuba")) == "bass"
+    assert part_role(Part("P3", "Snare Drum", "snare_drum")) == "rhythm"
+    assert part_role(Part("P4", "Horn", "horn")) == "harmony"
+
+
+def test_role_balance_brings_melody_forward():
+    # 同じ音を吹く旋律と持続和音では、旋律の寄与が大きくなる
+    score = parse_musicxml(SCORES / "chorale.musicxml")
+    _, info = render_score(score, EnsembleOptions(
+        players_scale=0, seed=1, collect_stems=True))
+    rms = {name: float(np.sqrt(np.mean(stem ** 2)))
+           for name, stem in info.stems.items()}
+    assert info.part_roles["Flute"] == "melody"
+    assert rms["Flute"] > rms["Clarinet in Bb 2"] * 2
+    assert info.reverb_ratio < 0.3
+
+
+def test_player_profiles_are_consistent_and_varied():
+    rng = np.random.default_rng(0)
+    profiles = _player_profiles(rng, 8, EnsembleOptions(), timing_sd=0.004)
+    assert len(profiles) == 8
+    # 奏者ごとに癖が違う（全員同じではない）
+    assert len({round(p.detune_cents, 3) for p in profiles}) > 4
+    assert len({round(p.vibrato_rate_scale, 3) for p in profiles}) > 4
+
+
+def test_onset_compensation_larger_for_low_instruments():
+    assert INSTRUMENTS["tuba"].onset_seconds > INSTRUMENTS["flute"].onset_seconds
+    assert INSTRUMENTS["trombone"].onset_seconds >= INSTRUMENTS["trumpet"].onset_seconds
+
+
+def test_bus_saturation_reduces_crest():
+    signal = np.array([0.1, -0.2, 3.0, -3.0, 0.15])
+    saturated = _bus_saturate(signal, 1.15)
+    assert np.max(np.abs(saturated)) < np.max(np.abs(signal))
+    # 小さい信号はほぼそのまま
+    assert abs(saturated[0] - 0.1) < 0.01

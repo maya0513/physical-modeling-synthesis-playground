@@ -46,3 +46,7 @@ ensemble:
 # 試験曲のMusicXMLを再生成する（scores/）
 scores:
     uv run --locked python scripts/make_scores.py
+
+# 合奏のバランス（パート・役割ごとの寄与、残響比）を測定する
+analyze:
+    uv run --locked python scripts/analyze_ensemble.py --attack

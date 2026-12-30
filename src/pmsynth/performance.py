@@ -31,6 +31,7 @@ class PerformedNote:
     duration_seconds: float
     dynamic: float
     dynamic_end: float
+    role: str = "harmony"  # 役割。短さやバランスの設計に使う（ensemble.py）
     articulations: frozenset[str] = frozenset()
     slur_from_previous: bool = False
     slur_to_next: bool = False
@@ -88,8 +89,9 @@ def _intonation_cents(score: Score) -> dict[tuple[str, float, int], float]:
     return result
 
 
-def perform_part(score: Score, part: Part) -> list[PerformedNote]:
-    """1パートを演奏音符列に変換する。"""
+def perform_part(score: Score, part: Part,
+                 role: str = "harmony") -> list[PerformedNote]:
+    """1パートを演奏音符列に変換する。roleはパートの役割。"""
     if part.instrument is None:
         return []
     intonation = _intonation_cents(score)
@@ -122,6 +124,7 @@ def perform_part(score: Score, part: Part) -> list[PerformedNote]:
             duration_seconds=duration,
             dynamic=note.dynamic,
             dynamic_end=next_note.dynamic if next_note else note.dynamic,
+            role=role,
             articulations=note.articulations,
             slur_from_previous=bool(performed and performed[-1].slur_to_next),
             slur_to_next=slur_to_next,
@@ -140,16 +143,28 @@ def _envelope(count: int, duration: float, sample_rate: int,
     t = np.arange(count) / sample_rate
     accent = "accent" in note.articulations or "marcato" in note.articulations
     staccato = "staccato" in note.articulations
-    attack = spec.attack_seconds * (0.55 if accent else 1.0)
+    # 弱い音ほど立ち上がりはゆっくり、強い音ほど速い
+    attack = spec.attack_seconds * (0.55 if accent else 1.0) \
+        * (1.3 - 0.55 * note.dynamic)
     if note.slur_from_previous:
         # スラー中間は息を止めず、少しだけ dip する
         attack_env = 0.68 + 0.32 * np.minimum(1.0, t / max(attack, 0.01))
     else:
-        attack_env = np.minimum(1.0, t / max(attack, 0.01)) ** 0.7
+        # 滑らかな立ち上がり（smoothstep）。速すぎる直線的な立ち上がりは
+        # 機械音声感の原因だったため、芯の遅れは合奏側で前倒し補償する。
+        x = np.minimum(1.0, t / max(attack, 0.01))
+        attack_env = x * x * (3.0 - 2.0 * x)
+        if spec.core in ("reed", "lip"):
+            # 舌で息を放つ小さな overshoot
+            attack_env = attack_env * (1.0 + 0.12 * np.exp(-t / 0.05))
     if accent:
         attack_env = attack_env * (1.0 + 0.3 * np.exp(-t / 0.07))
-    sounding = duration * (0.55 if staccato else 1.0)
-    release = 0.09 if staccato else 0.14
+    # スタッカートの実効長は役割で変える。リズムと合いの手は短く切る。
+    staccato_ratio = {"rhythm": 0.42, "hit": 0.42, "bass": 0.5}.get(
+        note.role, 0.55)
+    sounding = duration * (staccato_ratio if staccato else 1.0)
+    release = (0.06 if note.role in ("rhythm", "hit") else 0.09) \
+        if staccato else 0.14
     release_env = np.minimum(1.0, np.maximum(
         0.0, (sounding + release - t) / release))
     if note.slur_to_next and not staccato:
@@ -162,25 +177,43 @@ def _envelope(count: int, duration: float, sample_rate: int,
     return envelope
 
 
+def _slow_fluctuation(count: int, sample_rate: int, seed: int,
+                      sd: float, interval: float = 0.25) -> np.ndarray:
+    """ゆっくりしたランダムな揺らぎ。音高の寄りや息のむらに使う。"""
+    rng = np.random.default_rng(seed)
+    points = max(2, int(count / (interval * sample_rate)) + 2)
+    values = rng.normal(0.0, sd, points)
+    return np.interp(np.arange(count),
+                     np.linspace(0, count, points), values)
+
+
 def render_performed_note(spec: InstrumentSpec, note: PerformedNote,
                           sample_rate: int = SAMPLE_RATE, seed: int = 1,
                           detune_cents: float = 0.0,
                           vibrato_phase: float = 0.0,
-                          gain_scale: float = 1.0) -> np.ndarray:
+                          gain_scale: float = 1.0,
+                          vibrato_rate_scale: float = 1.0,
+                          vibrato_depth_scale: float = 1.0,
+                          vibrato_onset: float = 0.22,
+                          noise_scale: float = 1.0) -> np.ndarray:
     """演奏音符1つを持続音として描画する（リリースの尾を含む）。"""
     tail = 0.18
     total_duration = note.duration_seconds + tail
     count = int(total_duration * sample_rate)
     t = np.arange(count) / sample_rate
 
-    # 音高曲線: 寄せ + ビブラート + グリッサンド / フォール
+    # 音高曲線: 寄せ + 微細な寄り + ビブラート + グリッサンド / フォール
+    # 完全に一定の音高は機械音声感の原因になるため、±数セントの
+    # ゆっくりした寄りを入れる（奏者と音ごとにseedで変わる）。
     cents = np.full(count, note.cents_offset + detune_cents)
+    cents = cents + _slow_fluctuation(count, sample_rate, seed * 31 + 7, 2.5)
     vib_multiplier = float(note.annotations.get("vib", 1.0))
-    depth = spec.vibrato_cents * vib_multiplier
+    depth = spec.vibrato_cents * vib_multiplier * vibrato_depth_scale
     if depth > 0 and note.duration_seconds > 0.35:
-        onset = np.clip((t - 0.22) / 0.35, 0.0, 1.0)
+        onset = np.clip((t - vibrato_onset) / 0.35, 0.0, 1.0)
         cents = cents + depth * onset * np.sin(
-            2 * np.pi * spec.vibrato_rate * t + vibrato_phase)
+            2 * np.pi * spec.vibrato_rate * vibrato_rate_scale * t
+            + vibrato_phase)
     midi_curve = note.midi + cents / 100.0
     if note.gliss_to_midi is not None:
         start_gliss = note.duration_seconds * 0.55
@@ -200,14 +233,21 @@ def render_performed_note(spec: InstrumentSpec, note: PerformedNote,
     breath_curve = np.linspace(breath_levels[0], breath_levels[1], count)
     breath_curve = breath_curve * _envelope(
         count, note.duration_seconds, sample_rate, note, spec)
+    # 息のむら。一定の息圧も機械的に聴こえるため小さく揺らす。
+    breath_curve = breath_curve * (
+        1.0 + _slow_fluctuation(count, sample_rate, seed * 17 + 3, 0.03))
 
+    level = float(np.mean(dynamic_curve))
     signal = render_sustained(
         spec, freq_curve, breath_curve, sample_rate, seed=seed,
-        mute=bool(note.annotations.get("mute")))
+        mute=bool(note.annotations.get("mute")),
+        noise_scale=noise_scale * (0.6 + 0.7 * level),
+        brightness=level)
 
     # 音量は強弱から。息圧は主に明るさを決めるため、ここで分担する。
-    level = float(np.mean(dynamic_curve))
-    gain = spec.gain * (0.08 + 0.92 * level ** 2.2) * gain_scale
+    # 指数を強めて、mpとmf、mfとfの差が聴こえるようにした
+    # （旧: 2.2乗ではmp/mf比が0.68しかなかった）。
+    gain = spec.gain * (0.04 + 0.96 * level ** 2.8) * gain_scale
     if "accent" in note.articulations or "marcato" in note.articulations:
         gain *= 1.18
     # リリースの尾は息圧包絡で落ちているが、念のため全体にも短いフェード

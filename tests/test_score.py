@@ -63,6 +63,8 @@ def test_identify_and_annotation():
     assert identify_instrument("アルトサックス") == "alto_sax"
     assert identify_instrument("Unknown Thing") is None
     assert parse_annotation("mute vib:0.8") == {"mute": True, "vib": 0.8}
+    assert parse_annotation("role:melody players:1") == {
+        "role": "melody", "players": 1.0}
 
 
 def test_parse_midi(tmp_path):

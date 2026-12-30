@@ -62,6 +62,8 @@ _INSTRUMENT_KEYWORDS: list[tuple[str, str]] = [
     ("chimes", "chimes"), ("チューブラーベル", "chimes"),
     ("triangle", "triangle"), ("トライアングル", "triangle"),
     ("tambourine", "tambourine"), ("タンバリン", "tambourine"),
+    ("hi-hat", "hi_hat"), ("hihat", "hi_hat"), ("ハイハット", "hi_hat"),
+    ("ride cymbal", "ride_cymbal"), ("ライドシンバル", "ride_cymbal"),
     ("percussion", "snare_drum"), ("打楽器", "snare_drum"),
 ]
 
@@ -312,14 +314,23 @@ def parse_musicxml(path: str | Path) -> Score:
     return Score(title=title, parts=parts, tempo_map=tempo, total_beats=total_beats)
 
 
-_ANNOTATION_PATTERN = re.compile(r"(\w+)(?::([0-9.]+))?")
+_ANNOTATION_PATTERN = re.compile(r"(\w+)(?::([0-9.]+|[a-z_]+))?")
 
 
-def parse_annotation(text: str) -> dict[str, float | bool]:
-    """words注記を解釈する。例: "mute vib:0.8" -> {"mute": True, "vib": 0.8}"""
-    result: dict[str, float | bool] = {}
+def parse_annotation(text: str) -> dict[str, float | bool | str]:
+    """words注記を解釈する。
+
+    例: "mute vib:0.8" -> {"mute": True, "vib": 0.8}
+        "role:melody players:1" -> {"role": "melody", "players": 1.0}
+    """
+    result: dict[str, float | bool | str] = {}
     for key, value in _ANNOTATION_PATTERN.findall(text.lower()):
-        result[key] = float(value) if value else True
+        if not value:
+            result[key] = True
+        elif value[0].isdigit() or value[0] == ".":
+            result[key] = float(value)
+        else:
+            result[key] = value
     return result
 
 
@@ -333,6 +344,7 @@ _GM_PROGRAMS = {
 }
 _GM_PERCUSSION = {
     35: "bass_drum", 36: "bass_drum", 38: "snare_drum", 40: "snare_drum",
+    42: "hi_hat", 44: "hi_hat", 46: "hi_hat", 51: "ride_cymbal",
     49: "cymbals", 57: "cymbals", 54: "tambourine", 81: "triangle",
 }
 

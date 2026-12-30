@@ -49,7 +49,7 @@ class InstrumentSpec:
     dp_scale: float = 0.7       # 管内圧が励振に効く強さ
     breath_pp: float = 0.1      # ppでの息圧
     breath_ff: float = 0.24     # ffでの息圧
-    noise_gain: float = 0.008   # 息の雑音
+    noise_gain: float = 0.012   # 息の雑音
     radiation_hz: float = 6000.0  # 放射の低域通過（ベルの効き）
     formant_hz: float = 0.0     # フォルマント強調の中心（0で無効）
     formant_db: float = 0.0
@@ -57,6 +57,9 @@ class InstrumentSpec:
     vibrato_cents: float = 0.0
     vibrato_rate: float = 5.0
     attack_seconds: float = 0.05
+    # 発音開始から音の芯が立つまでの遅れ。合奏描画で開始時刻を
+    # 前倒ししてアタックを揃えるための補償量（実測t50に基づく近似）。
+    onset_seconds: float = 0.012
     gain: float = 0.85
     players: int = 1
     pan: float = 0.0            # -1..1
@@ -74,11 +77,11 @@ def _spec(key, name_ja, core, low, high, **kw):
 
 INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
     _spec("piccolo", "ピッコロ", "jet", 74, 102, loop_a=0.38, loop_a_slope=0.08,
-          exc_mix=0.4, breath_pp=0.18, breath_ff=0.45, noise_gain=0.012, saturation=0.4, delay_scale=1.03, delay_offset=-0.6,
+          exc_mix=0.4, breath_pp=0.18, breath_ff=0.45, noise_gain=0.018, saturation=0.4, delay_scale=1.03, delay_offset=-0.6,
           radiation_hz=9000, vibrato_cents=15, gain=0.45, players=1,
           pan=-0.3, row=0),
     _spec("flute", "フルート", "jet", 60, 96, loop_a=0.3, loop_a_slope=0.08,
-          exc_mix=0.4, breath_pp=0.2, breath_ff=0.5, noise_gain=0.014, saturation=0.4, delay_scale=1.03, delay_offset=-0.9,
+          exc_mix=0.4, breath_pp=0.2, breath_ff=0.5, noise_gain=0.024, saturation=0.4, delay_scale=1.03, delay_offset=-0.9,
           radiation_hz=7500, vibrato_cents=18, gain=0.75, players=6,
           pan=-0.25, row=0),
     _spec("oboe", "オーボエ", "reed", 58, 91, loop_a=0.45, loop_a_slope=0.12,
@@ -89,7 +92,7 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
     _spec("bassoon", "ファゴット", "reed", 34, 75, loop_a=0.4, loop_a_slope=0.1,
           stiffness=1.0, exc_mix=0.45, reflection=-0.9, dp_scale=0.8,
           breath_pp=0.08, breath_ff=0.2, radiation_hz=3600,
-          formant_hz=500, formant_db=3.5, vibrato_cents=10, gain=0.85,
+          formant_hz=500, formant_db=3.5, vibrato_cents=10, onset_seconds=0.02, gain=0.85,
           players=2, pan=0.15, row=1),
     _spec("clarinet", "クラリネット", "reed", 50, 94, loop_a=0.35,
           loop_a_slope=0.1, stiffness=0.7, exc_mix=0.35,
@@ -98,7 +101,7 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
     _spec("bass_clarinet", "バスクラリネット", "reed", 38, 82, loop_a=0.28,
           loop_a_slope=0.08, stiffness=0.65, exc_mix=0.35,
           breath_pp=0.09, breath_ff=0.24, radiation_hz=3600,
-          gain=0.85, players=1, pan=0.1, row=1),
+          onset_seconds=0.016, gain=0.85, players=1, pan=0.1, row=1),
     _spec("soprano_sax", "ソプラノサックス", "reed", 56, 88, loop_a=0.48,
           loop_a_slope=0.25, stiffness=0.55, exc_mix=0.42, reflection=-0.9,
           breath_pp=0.09, breath_ff=0.26, radiation_hz=5600,
@@ -112,12 +115,12 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
     _spec("tenor_sax", "テナーサックス", "reed", 44, 77, loop_a=0.42,
           loop_a_slope=0.25, stiffness=0.55, exc_mix=0.42, reflection=-0.9,
           breath_pp=0.09, breath_ff=0.26, radiation_hz=4600,
-          formant_hz=650, formant_db=2.5, vibrato_cents=18, gain=0.9,
+          formant_hz=650, formant_db=2.5, vibrato_cents=18, onset_seconds=0.014, gain=0.9,
           players=2, pan=0.3, row=1),
     _spec("baritone_sax", "バリトンサックス", "reed", 37, 70, loop_a=0.38,
           loop_a_slope=0.22, stiffness=0.5, exc_mix=0.42, reflection=-0.9,
           breath_pp=0.09, breath_ff=0.26, radiation_hz=4000,
-          formant_hz=500, formant_db=2.5, vibrato_cents=14, gain=0.95,
+          formant_hz=500, formant_db=2.5, vibrato_cents=14, onset_seconds=0.02, gain=0.95,
           players=1, pan=0.35, row=1),
     _spec("trumpet", "トランペット", "lip", 54, 84, loop_a=0.22,
           loop_a_slope=0.55, exc_mix=0.55, dp_scale=1.1,
@@ -127,22 +130,22 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
     _spec("horn", "ホルン", "lip", 41, 77, loop_a=0.16, loop_a_slope=0.35,
           exc_mix=0.5, reflection=-0.93, dp_scale=1.1,
           breath_pp=0.18, breath_ff=0.7, radiation_hz=4200,
-          vibrato_cents=8, attack_seconds=0.06, gain=0.85, players=4,
+          vibrato_cents=8, attack_seconds=0.06, onset_seconds=0.02, gain=0.85, players=4,
           pan=-0.2, row=2),
     _spec("trombone", "トロンボーン", "lip", 40, 72, loop_a=0.18,
           loop_a_slope=0.45, exc_mix=0.55, dp_scale=1.1,
           breath_pp=0.18, breath_ff=0.75, radiation_hz=5600,
-          vibrato_cents=8, attack_seconds=0.045, gain=0.95, players=4,
+          vibrato_cents=8, attack_seconds=0.045, onset_seconds=0.016, gain=0.95, players=4,
           pan=0.2, row=2),
     _spec("euphonium", "ユーフォニアム", "lip", 41, 72, loop_a=0.14,
           loop_a_slope=0.32, exc_mix=0.5, reflection=-0.93, dp_scale=1.1,
           breath_pp=0.18, breath_ff=0.7, radiation_hz=4000,
-          vibrato_cents=14, attack_seconds=0.055, gain=0.9, players=2,
+          vibrato_cents=14, attack_seconds=0.055, onset_seconds=0.02, gain=0.9, players=2,
           pan=0.15, row=2),
     _spec("tuba", "チューバ", "lip", 26, 58, loop_a=0.12, loop_a_slope=0.25,
           exc_mix=0.5, reflection=-0.94, dp_scale=1.1,
           breath_pp=0.18, breath_ff=0.7, radiation_hz=3000,
-          attack_seconds=0.07, gain=1.0, players=3, pan=0.0, row=3),
+          attack_seconds=0.07, onset_seconds=0.035, gain=1.0, players=3, pan=0.0, row=3),
     # 打楽器
     _spec("timpani", "ティンパニ", "percussion", 38, 62, gain=1.0, players=1,
           pan=-0.15, row=3, perc_kind="timpani"),
@@ -166,6 +169,10 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
           players=1, pan=0.35, row=3, perc_kind="triangle"),
     _spec("tambourine", "タンバリン", "percussion", 0, 127, gain=0.6,
           players=1, pan=0.3, row=3, perc_kind="tambourine"),
+    _spec("hi_hat", "ハイハット", "percussion", 0, 127, gain=0.55,
+          players=1, pan=-0.25, row=3, perc_kind="hi_hat"),
+    _spec("ride_cymbal", "ライドシンバル", "percussion", 0, 127, gain=0.6,
+          players=1, pan=0.25, row=3, perc_kind="ride"),
 ]}
 
 
@@ -246,8 +253,14 @@ def breath_for_dynamic(spec: InstrumentSpec, dynamic: float) -> float:
 
 def render_sustained(spec: InstrumentSpec, freq_curve: np.ndarray,
                      breath_curve: np.ndarray, sample_rate: int = SAMPLE_RATE,
-                     seed: int = 1, mute: bool = False) -> np.ndarray:
-    """音高曲線と息圧曲線（サンプル単位）から持続音を描画する。"""
+                     seed: int = 1, mute: bool = False,
+                     noise_scale: float = 1.0,
+                     brightness: float = 0.5) -> np.ndarray:
+    """音高曲線と息圧曲線（サンプル単位）から持続音を描画する。
+
+    brightnessは0..1で、強いほど放射フィルタを開いて明るくする。
+    noise_scaleは息の雑音の倍率（奏者ごとのばらつき用）。
+    """
     freq_curve = np.asarray(freq_curve, dtype=np.float64)
     breath_curve = np.asarray(breath_curve, dtype=np.float64)
     a_curve = np.clip(spec.loop_a + spec.loop_a_slope * breath_curve, 0.03, 0.85)
@@ -262,10 +275,12 @@ def render_sustained(spec: InstrumentSpec, freq_curve: np.ndarray,
     core = {"reed": CORE_REED, "lip": CORE_LIP, "jet": CORE_JET}[spec.core]
     signal = _sustained_kernel(
         delay_curve, a_curve, breath_curve, core, spec.stiffness,
-        spec.exc_mix, spec.reflection, spec.dp_scale, spec.noise_gain,
-        spec.saturation, seed)
-    # 放射: ベルや音孔からの出方を低域通過で近似する
-    cutoff = min(spec.radiation_hz * 0.75, sample_rate * 0.45)
+        spec.exc_mix, spec.reflection, spec.dp_scale,
+        spec.noise_gain * noise_scale, spec.saturation, seed)
+    # 放射: ベルや音孔からの出方を低域通過で近似する。
+    # 強く吹くほどベルが開いて明るくなる分を、遮断周波数で近似する。
+    cutoff = min(spec.radiation_hz * 0.75 * (0.78 + 0.5 * brightness),
+                 sample_rate * 0.45)
     if mute:
         cutoff = min(cutoff, 1400.0)
     signal = sosfilt(_lowpass_sos(round(cutoff, 1), sample_rate), signal)
@@ -334,6 +349,21 @@ def render_percussion(spec: InstrumentSpec, midi: int, duration: float,
             tone = sosfilt(sos, tone)
         signal += tone
         signal += 0.15 * _noise_burst(duration, sample_rate, seed, 0.01)
+    elif kind == "hi_hat":
+        # 閉じたハイハット: 高域雑音の短い打撃＋金属モード
+        noise = _noise_burst(duration, sample_rate, seed, 0.045)
+        sos = butter(2, 7500, btype="high", fs=sample_rate, output="sos")
+        signal += 0.85 * sosfilt(sos, noise)
+        signal += 0.25 * modal_synthesis(8400.0, min(duration, 0.3),
+                                          sample_rate, model="bar", t60=0.25)
+    elif kind == "ride":
+        # ライド: ピング（棒モード）とウォッシュ（雑音）
+        signal += 0.45 * modal_synthesis(4200.0, duration, sample_rate,
+                                          model="bar", t60=1.6,
+                                          damping_exponent=0.5)
+        noise = _noise_burst(duration, sample_rate, seed, 0.7)
+        sos = butter(2, 6000, btype="high", fs=sample_rate, output="sos")
+        signal += 0.45 * sosfilt(sos, noise)
     elif kind == "tambourine":
         noise = _noise_burst(duration, sample_rate, seed, 0.25)
         sos = butter(2, 6500, btype="high", fs=sample_rate, output="sos")
