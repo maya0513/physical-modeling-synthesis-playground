@@ -21,6 +21,18 @@
 6. `external-*.wav` — 同じ楽器を Faust / ChucK / Csound で鳴らしたもの。
    自作の簡易版と古典実装の差を聴く。
 
+## 吹奏楽の合奏
+
+詳細は [ensemble.md](ensemble.md)。
+
+- `ensemble-chorale.wav` — コラール8小節、46人。まずこれ
+- `ensemble-chorale-single.wav` — 同じ曲を各パート1人（10人）で。
+  ユニゾンの厚みとの差を聴く
+- `ensemble-march-fragment.wav` — マーチ風断片8小節、58人の全編成
+- `ensemble-instruments.wav` — 持続音15種を同じフレーズで順に
+  （ピッコロからチューバまで、楽器表の順）
+- `ensemble-percussion.wav` — 打楽器11種を順に
+
 ## 全音源
 
 ### Karplus-Strong

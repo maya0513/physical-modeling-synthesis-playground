@@ -38,3 +38,11 @@ check: test measure
 clean:
     rm -rf examples/sweeps .pytest_cache
     find . -name __pycache__ -type d -prune -exec rm -rf {} +
+
+# 吹奏楽の合奏音源と較正図を生成する（examples/ensemble-*.wav）
+ensemble:
+    uv run --locked python scripts/render_ensemble.py
+
+# 試験曲のMusicXMLを再生成する（scores/）
+scores:
+    uv run --locked python scripts/make_scores.py

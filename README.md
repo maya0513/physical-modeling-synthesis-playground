@@ -6,6 +6,9 @@
 
 まず聴くなら [examples/tour.wav](examples/tour.wav)。
 方式の違いが分かる順に代表音をつないである。
+吹奏楽の合奏描画（楽譜からオフライン描画）は
+[docs/ensemble.md](docs/ensemble.md) にあり、
+まず聴くなら `examples/ensemble-chorale.wav`。
 全音源の索引と聴く順番は [docs/listening.md](docs/listening.md)、
 各方式の仕組みと比較は [docs/methods.md](docs/methods.md)。
 
@@ -22,6 +25,7 @@
 | 有限差分 | `src/pmsynth/fdtd.py` | `examples/fdtd-*.wav` | 膜と板の偏微分方程式を格子で解く |
 | 微分可能な適合 | `src/pmsynth/fit.py` | `examples/fit-*.wav` | 目標音にモードを勾配で合わせる |
 | 外部OSS比較 | `external/` | `examples/external-*.wav` | Faust / ChucK / Csound の例 |
+| 吹奏楽の合奏 | `src/pmsynth/{score,performance,instruments,ensemble}.py` | `examples/ensemble-*.wav` | MusicXMLから全部のパートを描画 |
 
 共通部品は `src/pmsynth/audio.py`（WAV書き出し）と
 `src/pmsynth/analysis.py`（音高・倍音・減衰・明るさの測定）。
@@ -43,6 +47,7 @@ just check     # テストと測定
 just examples  # 代表音源と図を再生成（数分かかる）
 just sweep     # パラメータ掃引の音源を examples/sweeps/ に生成
 just external  # Faust / ChucK / Csound の例を描画（入っている分だけ）
+just ensemble  # 吹奏楽の合奏音源と較正図を生成
 ```
 
 justのレシピ一覧は `just --list`。開発コマンドは `justfile` に置く。
