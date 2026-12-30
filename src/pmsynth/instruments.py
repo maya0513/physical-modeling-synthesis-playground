@@ -66,6 +66,8 @@ class InstrumentSpec:
     row: int = 1                # 前列0、後列ほど大きい（残響と遅延に使う）
     # 打楽器用
     perc_kind: str = ""
+    # ギター用（core="guitar"）: "acoustic" / "electric"
+    guitar_kind: str = ""
     saturation: float = 1.0     # ループ内飽和の強さ。ジェットは弱める（音高がずれるため）
     delay_scale: float = 1.0    # 較正による遅延の倍率補正
     delay_offset: float = 0.0   # 較正による遅延のサンプル単位補正
@@ -173,6 +175,13 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {spec.key: spec for spec in [
           players=1, pan=-0.25, row=3, perc_kind="hi_hat"),
     _spec("ride_cymbal", "ライドシンバル", "percussion", 0, 127, gain=0.6,
           players=1, pan=0.25, row=3, perc_kind="ride"),
+    # ギター（Karplus-Strong撥弦。胴共鳴とピックアップ／アンプで分ける）
+    _spec("acoustic_guitar", "アコースティックギター", "guitar", 40, 84,
+          gain=0.9, players=1, pan=-0.15, row=1, onset_seconds=0.004,
+          guitar_kind="acoustic"),
+    _spec("electric_guitar", "エレキギター", "guitar", 40, 88,
+          gain=0.85, players=1, pan=0.2, row=1, onset_seconds=0.004,
+          guitar_kind="electric"),
 ]}
 
 
@@ -374,6 +383,105 @@ def render_percussion(spec: InstrumentSpec, midi: int, duration: float,
         raise ValueError(f"unknown percussion kind: {kind}")
     # 強打ほど明るくする簡易な速度感度
     return signal[:count] * (0.25 + 0.75 * velocity)
+
+
+@njit(cache=True, fastmath=True)
+def _guitar_kernel(count, period, delay, a, gain, pick_position,
+                   noise_mix, seed):
+    """Karplus-Strong撥弦のnumba版。初期変位は三角形＋ピックの雑音。"""
+    rng_state = np.int64(seed) | np.int64(1)
+    hist = np.zeros(count)
+    first = int(np.ceil(period))
+    if first > count:
+        first = count
+    for n in range(first):
+        phase = n / period
+        if phase < pick_position:
+            value = phase / pick_position
+        else:
+            value = (1.0 - phase) / (1.0 - pick_position)
+        rng_state = (rng_state * np.int64(1103515245) + np.int64(12345)) \
+            & np.int64(0x7FFFFFFF)
+        noise = rng_state / 1073741824.0 - 1.0
+        hist[n] = (value - 0.5) + noise_mix * noise * (1.0 - phase)
+    lowpass = 0.0
+    for n in range(first, count):
+        pos = n - delay
+        index = int(np.floor(pos))
+        frac = pos - index
+        delayed = 0.0
+        if index >= 0:
+            delayed = hist[index] * (1.0 - frac)
+            if index + 1 < count:
+                delayed += hist[index + 1] * frac
+        lowpass += a * (delayed - lowpass)
+        hist[n] = gain * lowpass
+    return hist
+
+
+def render_guitar(spec: InstrumentSpec, midi: int, duration: float,
+                  velocity: float = 0.7, sample_rate: int = SAMPLE_RATE,
+                  seed: int = 1, mute: bool = False,
+                  palm_mute: bool = False) -> np.ndarray:
+    """ギター1音。アコースティックは胴の共鳴、エレキはピックアップ位置の
+    フィルタとアンプ的な飽和で分ける。muteは短く切るカッティング用、
+    palm_muteは手のひらで押さえた鈍い音。
+    """
+    kind = spec.guitar_kind or "acoustic"
+    freq = midi_to_freq(midi)
+    velocity = float(np.clip(velocity, 0.05, 1.0))
+    if mute:
+        t60, brightness = 0.28, 0.35
+    elif palm_mute:
+        t60, brightness = 0.55, 0.3
+    elif kind == "electric":
+        t60, brightness = 3.6, 0.45 + 0.4 * velocity
+    else:
+        t60, brightness = 2.8, 0.4 + 0.35 * velocity
+    pick_position = 0.12 if kind == "electric" else 0.18
+    a = 0.08 + 0.84 * brightness ** 2
+    period = sample_rate / freq
+    delay = max(2.0, period - (1.0 - a) / a)
+    gain = 10.0 ** (-3.0 / (freq * t60))
+    count = int(duration * sample_rate)
+    signal = _guitar_kernel(count, period, delay, a, gain, pick_position,
+                            0.25, seed)
+    if kind == "acoustic":
+        # 胴の共鳴（低域の膨らみ）と、木の胴らしい高域の落ち
+        signal = sosfilt(_peaking_sos(105.0, 4.0, sample_rate), signal)
+        signal = sosfilt(_peaking_sos(230.0, 2.5, sample_rate), signal)
+        cutoff = 1800.0 if (mute or palm_mute) else 6800.0
+        signal = sosfilt(_lowpass_sos(cutoff, sample_rate), signal)
+    else:
+        # ピックアップの明るさと、アンプの飽和（強く弾くほど歪む）
+        signal = sosfilt(_peaking_sos(2800.0, 3.0, sample_rate), signal)
+        drive = 1.1 + 2.4 * velocity
+        signal = np.tanh(drive * signal) / np.tanh(drive * 0.6)
+        cutoff = 1600.0 if (mute or palm_mute) else 5200.0
+        signal = sosfilt(_lowpass_sos(cutoff, sample_rate), signal)
+    return signal * (0.3 + 0.7 * velocity)
+
+
+def render_guitar_chord(spec: InstrumentSpec, midis: list[int],
+                        duration: float, velocity: float = 0.7,
+                        sample_rate: int = SAMPLE_RATE, seed: int = 1,
+                        strum_seconds: float = 0.012,
+                        upstroke: bool = False, mute: bool = False,
+                        palm_mute: bool = False) -> np.ndarray:
+    """コード弾き。弦ごとに時間差を付けてストロークにする。"""
+    total = int((duration + strum_seconds * max(len(midis) - 1, 0))
+                * sample_rate)
+    signal = np.zeros(total)
+    order = list(reversed(range(len(midis)))) if upstroke \
+        else list(range(len(midis)))
+    for position, index in enumerate(order):
+        one = render_guitar(spec, midis[index], duration, velocity,
+                            sample_rate, seed=seed + index, mute=mute,
+                            palm_mute=palm_mute)
+        start = int(position * strum_seconds * sample_rate)
+        end = min(total, start + one.size)
+        signal[start:end] += one[:end - start] / np.sqrt(len(midis))
+    return signal
 
 
 def calibrate(spec: InstrumentSpec, midis: list[int],

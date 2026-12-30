@@ -26,7 +26,7 @@ import numpy as np
 from scipy.signal import butter, fftconvolve, sosfilt
 
 from .audio import SAMPLE_RATE
-from .instruments import INSTRUMENTS, render_percussion
+from .instruments import INSTRUMENTS, render_guitar, render_percussion
 from .performance import PerformedNote, perform_part, render_performed_note
 from .score import Part, Score, parse_annotation
 
@@ -226,7 +226,7 @@ def render_score(score: Score, options: EnsembleOptions | None = None,
 
         for group in groups.values():
             for note_index, note in enumerate(group):
-                if spec.core == "percussion":
+                if spec.core in ("percussion", "guitar"):
                     assigned = [0]
                 else:
                     assigned = [p for p in range(players)
@@ -246,6 +246,18 @@ def render_score(score: Score, options: EnsembleOptions | None = None,
                             spec, note, sample_rate, seed)
                         signal = signal * spec.gain * profile.gain \
                             * setting.gain
+                    elif spec.core == "guitar":
+                        signal = _render_guitar_note(
+                            spec, note, sample_rate, seed)
+                        signal = signal * spec.gain * profile.gain \
+                            * setting.gain
+                        if len(group) > 1 and not note.annotations.get(
+                                "nostrum"):
+                            # コード弾きのストローク: 弦ごとの時間差
+                            order = (len(group) - 1 - note_index
+                                     if note.annotations.get("upstroke")
+                                     else note_index)
+                            timing += order * 0.012
                     else:
                         signal = render_performed_note(
                             spec, note, sample_rate, seed=seed,
@@ -308,6 +320,23 @@ def render_score(score: Score, options: EnsembleOptions | None = None,
         warnings=warnings,
     )
     return mix, info
+
+
+def _render_guitar_note(spec, note: PerformedNote, sample_rate: int,
+                        seed: int) -> np.ndarray:
+    """ギター1音。スタッカートはカッティングとして短く切る。"""
+    velocity = float(np.clip(note.dynamic, 0.05, 1.0))
+    if "accent" in note.articulations or "marcato" in note.articulations:
+        velocity = min(1.0, velocity * 1.2)
+    mute = bool(note.annotations.get("mute")) \
+        or "staccato" in note.articulations
+    palm_mute = bool(note.annotations.get("palm"))
+    decay = 0.35 if mute else 2.6
+    duration = max(note.duration_seconds, decay) if not mute \
+        else max(note.duration_seconds, 0.3)
+    return render_guitar(spec, note.midi, duration, velocity,
+                         sample_rate, seed=seed, mute=mute,
+                         palm_mute=palm_mute)
 
 
 def _render_percussion_note(spec, note: PerformedNote, sample_rate: int,

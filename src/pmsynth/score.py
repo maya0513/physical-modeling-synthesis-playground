@@ -62,6 +62,10 @@ _INSTRUMENT_KEYWORDS: list[tuple[str, str]] = [
     ("chimes", "chimes"), ("チューブラーベル", "chimes"),
     ("triangle", "triangle"), ("トライアングル", "triangle"),
     ("tambourine", "tambourine"), ("タンバリン", "tambourine"),
+    ("electric guitar", "electric_guitar"), ("エレキギター", "electric_guitar"),
+    ("acoustic guitar", "acoustic_guitar"),
+    ("アコースティックギター", "acoustic_guitar"),
+    ("guitar", "acoustic_guitar"), ("ギター", "acoustic_guitar"),
     ("hi-hat", "hi_hat"), ("hihat", "hi_hat"), ("ハイハット", "hi_hat"),
     ("ride cymbal", "ride_cymbal"), ("ライドシンバル", "ride_cymbal"),
     ("percussion", "snare_drum"), ("打楽器", "snare_drum"),
@@ -337,6 +341,9 @@ def parse_annotation(text: str) -> dict[str, float | bool | str]:
 # General MIDIプログラム番号（0始まり）から楽器キーへ
 _GM_PROGRAMS = {
     9: "glockenspiel", 12: "marimba", 13: "xylophone", 14: "chimes",
+    24: "acoustic_guitar", 25: "acoustic_guitar",
+    26: "electric_guitar", 27: "electric_guitar", 28: "electric_guitar",
+    29: "electric_guitar", 30: "electric_guitar", 31: "electric_guitar",
     47: "timpani", 56: "trumpet", 57: "trombone", 58: "tuba",
     59: "trumpet", 60: "horn", 61: "horn", 64: "soprano_sax",
     65: "alto_sax", 66: "tenor_sax", 67: "baritone_sax", 68: "oboe",
