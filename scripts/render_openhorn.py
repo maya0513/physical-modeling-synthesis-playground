@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""案B: OpenHornの既製楽器で合奏を組み立てる接着剤。
+"""OpenHornの既製楽器で合奏を組み立てる接着剤。
 
 OpenHornは管楽器の物理モデル集（Apache-2.0）。取得物は .local/openhorn
 に置き、gitには入れない。ここで書くのは、試験曲の音符を「息の強さ」の
@@ -144,13 +144,13 @@ def render_piece(piece: Piece, work: Path) -> Path:
                 l, r = mix[i]
                 mix[i] = (l + v * gl, r + v * gr)
         print(f"  {piece.name} {part_name} done", flush=True)
-    path = OUT / f"ensemble-b-{piece.name}.wav"
+    path = OUT / f"ensemble-openhorn-{piece.name}.wav"
     write_wav_stereo(path, mix)
     return path
 
 
 def render_solos(work: Path) -> None:
-    """各楽器を同じ短いフレーズで鳴らす（素振りの聴き比べ）。"""
+    """各楽器を同じ短いフレーズで鳴らす。"""
     notes = [60, 64, 67, 64, 69, 67, 64, 62, 60]
     piece = Piece("solo", tempo=120, beats=5, parts={})
     for name, (model_file, plain_id) in MODELS.items():

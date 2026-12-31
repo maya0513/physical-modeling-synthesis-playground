@@ -13,7 +13,7 @@ setup:
 trials:
     uv run --locked python -u scripts/render_trials.py
 
-# 案B（OpenHorn）で合奏を組み立てて examples/ に置く。
+# OpenHornで合奏を組み立てて examples/ に置く。
 # 前提: .local/openhorn に取得物があり、replayを組み立て済み
 openhorn:
     uv run --locked python -u scripts/render_openhorn.py
@@ -26,7 +26,7 @@ scale:
 check:
     uv run --locked python -u scripts/render_trials.py --check
 
-# 案A（Csound中心）と案C（録音音源）で合奏を組み立てて examples/ に置く
+# Csound中心と録音音源の合奏を組み立てて examples/ に置く
 ensemble:
     uv run --locked python -u scripts/render_ensemble.py
 

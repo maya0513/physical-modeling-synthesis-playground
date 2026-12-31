@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """既製楽器で吹奏楽の合奏を組み立てる接着剤。
 
-音そのものは作らない。案AはCsound（STKの楽器含む）とFaustのギター、
-案Cは録音音源（SoundFont）をFluidSynthで鳴らす。
+音そのものは作らない。Csound（STKの楽器含む）とFaustのギターで鳴らす合奏と、
+録音音源（SoundFont）をFluidSynthで鳴らす合奏を作る。
 ここで書くのは、試験曲の音符、役割ごとの音量、人数分のばらつき、
 左右の位置、ホールの響きへの送り、といった指示と混ぜ方だけ。
 
@@ -10,7 +10,7 @@
 - chorale: 8小節のコラール風（ゆっくりした和音の移り変わり）
 - pops: 8小節のポップス風断片（サックス旋律、後打ち、合いの手）
 
-使い方: python3 scripts/render_ensemble.py [a|c ...]
+使い方: python3 scripts/render_ensemble.py [csound|musescore ...]
 """
 
 import math
@@ -37,12 +37,12 @@ def freq(midi: float) -> float:
 @dataclass
 class Part:
     name: str
-    instrument: str          # 案Aで使う既製楽器の種類
+    instrument: str          # Csoundで使う既製楽器の種類
     players: int
     role: str                # melody / harmony / bass / rhythm / hit
     gain: float
     pan: float               # -1 左 .. 1 右
-    gm_program: int          # 案C（録音音源）用の楽器番号
+    gm_program: int          # 録音音源用の楽器番号
     cutoff: float = 6000.0   # 金管の明るさの目安（Hz）
     reverb: float = 0.25     # ホールの響きへの送り量
 
@@ -70,9 +70,9 @@ class Piece:
 
 
 def wind_parts() -> dict[str, Part]:
-    """吹奏楽の編成。案Aでは足りない楽器を代用でまかなう（docsに記録）。"""
+    """吹奏楽の編成。Csoundに無い楽器は代用でまかなう。"""
     parts = [
-        # 名前, 案Aの楽器, 人数, 役割, 音量, 左右, 案Cの楽器番号
+        # 名前, Csoundの楽器, 人数, 役割, 音量, 左右, 録音音源の楽器番号
         Part("flute", "flute", 4, "melody", 1.00, -0.25, 73),
         Part("oboe", "clarinet", 2, "melody", 0.55, -0.10, 68),      # 代用
         Part("clarinet", "clarinet", 6, "harmony", 0.80, -0.35, 71),
@@ -244,7 +244,7 @@ def mix_into(base: list[tuple[float, float]],
     return out
 
 
-# ---------- 案A: Csound中心 ----------
+# ---------- Csound中心の合奏 ----------
 
 CSOUND_HEADER = """
 sr = 44100
@@ -430,11 +430,11 @@ def render_faust_guitar(piece: Piece, work: Path) -> list[tuple[float, float]]:
     return track
 
 
-def render_plan_a(piece: Piece, work: Path) -> Path:
-    csd = work / f"plan-a-{piece.name}.csd"
+def render_csound_ensemble(piece: Piece, work: Path) -> Path:
+    csd = work / f"csound-{piece.name}.csd"
     csd.write_text(f"""<CsoundSynthesizer>
 <CsOptions>
--o plan-a-{piece.name}-raw.wav -W
+-o csound-{piece.name}-raw.wav -W
 </CsOptions>
 <CsInstruments>
 {CSOUND_HEADER}
@@ -447,20 +447,20 @@ e
 """)
     result = subprocess.run(["csound", "-d", csd.name], cwd=work,
                             capture_output=True, text=True, timeout=600)
-    raw = work / f"plan-a-{piece.name}-raw.wav"
+    raw = work / f"csound-{piece.name}-raw.wav"
     if result.returncode != 0 or not raw.exists():
         tail = (result.stdout + result.stderr).strip().splitlines()[-5:]
-        raise RuntimeError(f"案A {piece.name}: csound失敗 {' / '.join(tail)}")
+        raise RuntimeError(f"Csound {piece.name}: csound失敗 {' / '.join(tail)}")
     samples = read_wav_stereo(raw)
     guitar = render_faust_guitar(piece, work)
     if guitar:
         samples = mix_into(samples, guitar, 0.8)
-    out = OUT / f"ensemble-a-{piece.name}.wav"
+    out = OUT / f"ensemble-csound-{piece.name}.wav"
     write_wav_stereo(out, samples)
     return out
 
 
-# ---------- 案C: 録音音源（MIDIファイルを作ってFluidSynthで鳴らす） ----------
+# ---------- 録音音源の合奏（MIDIファイルを作ってFluidSynthで鳴らす） ----------
 
 def vlq(value: int) -> bytes:
     out = [value & 0x7F]
@@ -530,14 +530,14 @@ SOUNDFONTS = [
 ]
 
 
-def render_plan_c(piece: Piece, work: Path) -> Path:
+def render_musescore_ensemble(piece: Piece, work: Path) -> Path:
     soundfont = next((s for s in SOUNDFONTS if Path(s).exists()), None)
     if soundfont is None:
-        raise RuntimeError("案C: 録音音源（SoundFont）が見つからない")
-    print(f"  案Cの録音音源: {soundfont}")
-    midi = work / f"plan-c-{piece.name}.mid"
+        raise RuntimeError("録音音源（SoundFont）が見つからない")
+    print(f"  録音音源: {soundfont}")
+    midi = work / f"musescore-{piece.name}.mid"
     write_midi(piece, midi)
-    raw = work / f"plan-c-{piece.name}-raw.wav"
+    raw = work / f"musescore-{piece.name}-raw.wav"
     result = subprocess.run(
         ["fluidsynth", "-ni", "-F", str(raw), "-r", str(SR),
          "-o", "synth.reverb.active=1", "-o", "synth.chorus.active=1",
@@ -545,33 +545,33 @@ def render_plan_c(piece: Piece, work: Path) -> Path:
         capture_output=True, text=True, timeout=600)
     if result.returncode != 0 or not raw.exists():
         tail = (result.stdout + result.stderr).strip().splitlines()[-5:]
-        raise RuntimeError(f"案C {piece.name}: fluidsynth失敗 {' / '.join(tail)}")
+        raise RuntimeError(f"MuseScore General {piece.name}: fluidsynth失敗 {' / '.join(tail)}")
     samples = read_wav_stereo(raw)
     # 響きの尾を少し残して切り、音量をそろえる
-    out = OUT / f"ensemble-c-{piece.name}.wav"
+    out = OUT / f"ensemble-musescore-{piece.name}.wav"
     write_wav_stereo(out, samples)
     return out
 
 
 def main() -> int:
-    wanted = sys.argv[1:] or ["a", "c"]
+    wanted = sys.argv[1:] or ["csound", "musescore"]
     OUT.mkdir(exist_ok=True)
     failures = []
     with tempfile.TemporaryDirectory(prefix="ensemble-") as tmp:
         work = Path(tmp)
         for piece_name, make in PIECES.items():
             piece = make()
-            if "a" in wanted:
-                print(f"[案A {piece_name}]")
+            if "csound" in wanted:
+                print(f"[Csound {piece_name}]")
                 try:
-                    render_plan_a(piece, work)
+                    render_csound_ensemble(piece, work)
                 except Exception as e:  # noqa: BLE001
                     failures.append(str(e))
                     print(f"  失敗: {e}")
-            if "c" in wanted:
-                print(f"[案C {piece_name}]")
+            if "musescore" in wanted:
+                print(f"[MuseScore General {piece_name}]")
                 try:
-                    render_plan_c(piece, work)
+                    render_musescore_ensemble(piece, work)
                 except Exception as e:  # noqa: BLE001
                     failures.append(str(e))
                     print(f"  失敗: {e}")
