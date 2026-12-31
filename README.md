@@ -1,67 +1,52 @@
 # physical-modeling-synthesis-playground
 
-物理モデリング音源（physical modeling synthesis）の試作集。
-発音の仕組みを数式で表して、計算で音を作る方式を、代表的な系統ごとに
-小さく実装し、聴き比べられる音源と図を残したもの。
+弦や管や皮がどう震えるかを計算して音を作る方式（物理モデリング）の
+既製楽器を試す場所。
 
-まず聴くなら [examples/tour.wav](examples/tour.wav)。
-方式の違いが分かる順に代表音をつないである。
-吹奏楽の合奏描画（楽譜からオフライン描画）は
-[docs/ensemble.md](docs/ensemble.md) にあり、
-まず聴くなら `examples/ensemble-guitar-ab.wav`
-（旧ギターと新ギターの聴き比べ）と
-`examples/ensemble-pops-fragment.wav`
-（サックス旋律とリズムギターを含むポップス風断片）。
-ギター単体は `examples/ensemble-guitar.wav`。
-全音源の索引と聴く順番は [docs/listening.md](docs/listening.md)、
-各方式の仕組みと比較は [docs/methods.md](docs/methods.md)。
+以前は楽器を自前で作っていたが、聴いた結果が良くなかったので全部捨て、
+他の人が作って公開している既製の楽器や道具（OSS）をそのまま使って
+試す方針に変えた。経緯は [docs/pivot.md](docs/pivot.md)、
+候補の一覧と素振り結果と、吹奏楽の合奏に使う場合の提案は
+[docs/oss.md](docs/oss.md) にある。過去の自前実装はgit履歴から辿れる。
+
+まず聴くなら、同じフレーズで鳴らした聴き比べ音源から。
+
+- [examples/csound-stk-clarinet.wav](examples/csound-stk-clarinet.wav)：クラリネット
+- [examples/csound-stk-flute.wav](examples/csound-stk-flute.wav)：フルート
+- [examples/csound-stk-saxofony.wav](examples/csound-stk-saxofony.wav)：サックス風
+- [examples/csound-stk-brass.wav](examples/csound-stk-brass.wav)：金管一般
+- [examples/faust-guitar.wav](examples/faust-guitar.wav)：ギター
+
+全音源は `examples/` にある（Csound / ChucK / Faust / SuperCollider の
+出来合い楽器を、同じフレーズで鳴らしたもの）。
 
 ## 構成
 
-方式ごとに、コード・音源・説明の置き場をそろえている。
-
-| 方式 | コード | 音源の接頭辞 | 概要 |
-| --- | --- | --- | --- |
-| Karplus-Strong撥弦 | `src/pmsynth/karplus.py` | `examples/karplus-*.wav` | 遅延線と低域通過フィルタのループ |
-| モーダル合成 | `src/pmsynth/modal.py` | `examples/modal-*.wav` | 固有振動モードごとの減衰共振器 |
-| 導波管の持続音 | `src/pmsynth/waveguide.py` | `examples/waveguide-*.wav` | クラリネット、フルート、擦弦 |
-| 質量・ばね | `src/pmsynth/mass_spring.py` | `examples/mass-spring-*.wav` | 質点とばねのネットワーク |
-| 有限差分 | `src/pmsynth/fdtd.py` | `examples/fdtd-*.wav` | 膜と板の偏微分方程式を格子で解く |
-| 微分可能な適合 | `src/pmsynth/fit.py` | `examples/fit-*.wav` | 目標音にモードを勾配で合わせる |
-| 外部OSS比較 | `external/` | `examples/external-*.wav` | Faust / ChucK / Csound の例 |
-| 吹奏楽の合奏 | `src/pmsynth/{score,performance,instruments,guitar,percussion,ensemble}.py` | `examples/ensemble-*.wav` | MusicXMLから全部のパートを描画 |
-
-共通部品は `src/pmsynth/audio.py`（WAV書き出し）と
-`src/pmsynth/analysis.py`（音高・倍音・減衰・明るさの測定）。
-生成スクリプトは `scripts/`、テストは `tests/`、
-ブラウザで触れる単一HTMLのデモは [demo/index.html](demo/index.html)。
-外部実装の位置づけとライセンスは [docs/external-oss.md](docs/external-oss.md)。
-
-![代表音のスペクトログラム](docs/figures/spectrograms.png)
+| 置き場 | 中身 |
+| --- | --- |
+| `docs/pivot.md` | 方針転換の記録（捨てたものと残したもの） |
+| `docs/oss.md` | 既製楽器の一覧、素振り結果、合奏への提案 |
+| `scripts/render_trials.py` | 既製楽器を呼んで聴き比べ音源を作る接着剤。音そのものは作らない |
+| `examples/` | 聴き比べ音源（WAV） |
 
 ## 実行方法
 
-miseで python / uv / just のバージョンを固定している
-（`mise.toml`）。Python依存は `pyproject.toml` と `uv.lock` で固定。
+miseで python / uv / just のバージョンを固定している（`mise.toml`）。
+楽器の道具はaptで入れる（宣言的な入れ方）。
 
 ```sh
+sudo apt install csound csound-plugins chuck faust supercollider sc3-plugins
 mise install
-just setup     # uv sync --locked
-just check     # テストと測定
-just examples  # 代表音源と図を再生成（数分かかる）
-just sweep     # パラメータ掃引の音源を examples/sweeps/ に生成
-just external  # Faust / ChucK / Csound の例を描画（入っている分だけ）
-just ensemble  # 吹奏楽の合奏音源と較正図を生成
+just trials   # 既製楽器を同じフレーズで鳴らして examples/ に置く
+just check    # 音源が無音でないか確認する
 ```
 
-justのレシピ一覧は `just --list`。開発コマンドは `justfile` に置く。
-
-外部OSSの描画には、別途 Faust / ChucK / Csound が要る
-（Faustは libsndfile の開発用ヘッダも）。入っていない道具は飛ばされる。
+道具が入っていない分は飛ばされる。justのレシピ一覧は `just --list`。
+開発コマンドは `justfile` に置く。
 
 ## ライセンスと出典
 
-試作集のため、ライセンスは付けていない。
-実装は論文・本・一般知識から書いたもので、外部コードの移植やコピーは
-していない。各方式の出典は [docs/methods.md](docs/methods.md) に、
-外部実装のライセンス確認は [docs/external-oss.md](docs/external-oss.md) にある。
+試作集のため、このリポジトリ自体にライセンスは付けていない。
+鳴らしている楽器は各OSSのもので、ライセンスは
+[docs/oss.md](docs/oss.md) の一覧に記録した。GPL/AGPLのコードは
+自分のコードに取り込んでいない（道具として鳴らすだけ）。

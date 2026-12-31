@@ -1,23 +1,9 @@
 [project]
 name = "physical-modeling-synthesis-playground"
 version = "0.1.0"
-description = "Physical modeling synthesis experiments: waveguide, modal, mass-spring, finite-difference and differentiable models"
+description = "Trials of existing open-source physical modeling instruments"
 requires-python = ">=3.12,<3.13"
-dependencies = [
-    "numpy>=2.0",
-    "scipy>=1.14",
-    "matplotlib>=3.9",
-    "numba>=0.68.1",
-]
-
-[dependency-groups]
-dev = [
-    "pytest>=8.0",
-]
+dependencies = []
 
 [tool.uv]
 package = false
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["src"]
