@@ -17,6 +17,10 @@ trials:
 check:
     uv run --locked python -u scripts/render_trials.py --check
 
+# 案A（Csound中心）と案C（録音音源）で合奏を組み立てて examples/ に置く
+ensemble:
+    uv run --locked python -u scripts/render_ensemble.py
+
 # 生成物を掃除する（examples/ の音源は残す）
 clean:
     rm -rf .pytest_cache
