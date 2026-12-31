@@ -13,6 +13,10 @@ setup:
 scale:
     uv run --locked python -u scripts/render_scale.py
 
+# お正月の音楽3曲を作る
+new-year:
+    uv run --locked python -u scripts/render_new_year.py
+
 # 音源が無音や直流張り付きでないか確認する
 check:
     uv run --locked python -u scripts/render_trials.py --check

@@ -3,7 +3,7 @@
 
 音源は、Csound / ChucK / Faust / SuperCollider の既製楽器、
 OpenHornの管楽器、MuseScore General（録音音源）の編成パート。
-ファイル名は examples/<音源名>-scale.wav。
+ファイル名は examples/scale/<音源名>-scale.wav。
 
 使い方: python3 scripts/render_scale.py
 """

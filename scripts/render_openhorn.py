@@ -30,7 +30,7 @@ from render_ensemble import PIECES, SR, Piece, write_wav_stereo
 ROOT = Path(__file__).resolve().parent.parent
 OPENHORN = ROOT / ".local" / "openhorn" / "rt"
 REPLAY = OPENHORN / "target" / "release" / "replay"
-OUT = ROOT / "examples"
+OUT = ROOT / "examples" / "scale"
 
 # パート -> (モデルファイル, アプリでの楽器の名前)
 MODELS = {

@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "examples"
+OUT = ROOT / "examples" / "scale"
 SR = 44100
 NOTES = [72, 76, 79, 76, 81, 79, 76, 74, 72]  # MIDI番号
 DURS = [0.45] * 8 + [1.4]
@@ -363,7 +363,7 @@ RENDERERS = {
 
 def check() -> int:
     """examples/ の音源が無音や直流張り付きでないか確かめる。"""
-    wavs = sorted(OUT.glob("*.wav"))
+    wavs = sorted(OUT.parent.rglob("*.wav"))
     if not wavs:
         print("examples/ に音源が無い")
         return 1

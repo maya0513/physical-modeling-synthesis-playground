@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "examples"
+OUT = ROOT / "examples" / "scale"
 SR = 44100
 TARGET_PEAK = 0.89
 
