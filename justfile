@@ -11,11 +11,11 @@ setup:
 
 # 既製楽器を同じフレーズで鳴らして examples/ に置く。入っていない道具は飛ばす
 trials:
-    uv run --locked python scripts/render_trials.py
+    uv run --locked python -u scripts/render_trials.py
 
 # 音源が無音や直流張り付きでないか確認する
 check:
-    uv run --locked python scripts/render_trials.py --check
+    uv run --locked python -u scripts/render_trials.py --check
 
 # 生成物を掃除する（examples/ の音源は残す）
 clean:

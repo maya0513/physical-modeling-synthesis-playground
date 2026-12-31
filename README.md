@@ -35,7 +35,7 @@ miseで python / uv / just のバージョンを固定している（`mise.toml`
 楽器の道具はaptで入れる（宣言的な入れ方）。
 
 ```sh
-sudo apt install csound csound-plugins chuck faust supercollider sc3-plugins
+sudo apt install csound csound-plugins chuck faust libsndfile1-dev supercollider sc3-plugins
 mise install
 just trials   # 既製楽器を同じフレーズで鳴らして examples/ に置く
 just check    # 音源が無音でないか確認する
