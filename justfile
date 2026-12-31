@@ -18,6 +18,10 @@ trials:
 openhorn:
     uv run --locked python -u scripts/render_openhorn.py
 
+# 今使える全ての音源でドレミファソラシドを別々に鳴らす
+scale:
+    uv run --locked python -u scripts/render_scale.py
+
 # 音源が無音や直流張り付きでないか確認する
 check:
     uv run --locked python -u scripts/render_trials.py --check
